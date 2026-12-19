@@ -16,7 +16,8 @@ import { useDeviceInfo } from '@/lib/device';
 import { useLeadIconPacks } from '@/lib/guests/lead-icon-packs';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { derivedLeadAvatar, isLeadBotKey, LEAD_COLOR_KEYS, leadColorValue, leadIconForPack, shuffledLeadAvatar, type LeadAvatar, type LeadColorKey } from '@/lib/leadAvatar';
-import { leadIconCandidate, openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
+import { defaultLeadIconPack } from '@/lib/builtinLeadIconPacks';
+import { findLeadIconInPacks, type LeadIconPack } from '@/lib/leadIconPack';
 import type { Session } from '@/lib/opencode/model';
 import { getLeadAvatar, getLeadMarkAt } from '@/lib/sessionLead';
 import { useHeightMorph } from '@/lib/motion/useSizeMorph';
@@ -40,9 +41,10 @@ function LeadAppearancePicker({ avatar, pack, onPick, colorEditable = true }: {
   const { t } = useI18n();
   const presets = LEAD_COLOR_KEYS.map((key) => ({ value: key, paint: leadColorValue(key), title: t(colorLabelKey(key)), label: t(colorLabelKey(key)) }));
   const iconPaint = pack.randomColor && avatar.color ? leadColorValue(avatar.color) : undefined;
-  const isExternal = pack.id !== openChamberLeadIconPack.id;
+  const hasPng = pack.candidates.some((key) => pack.icons.get(key)?.kind === 'png');
+  const scrollable = hasPng || pack.candidates.length > 24;
   const gridScroll = React.useRef<HTMLDivElement>(null);
-  const observe = useIntersectionRows(gridScroll, isExternal, 32);
+  const observe = useIntersectionRows(gridScroll, hasPng, 32);
   return (
     <div className="space-y-4">
       {pack.randomColor && colorEditable ? <div className="space-y-2">
@@ -68,12 +70,12 @@ function LeadAppearancePicker({ avatar, pack, onPick, colorEditable = true }: {
             {t('sessions.leadAppearance.shuffle')}
           </Button>
         </div>
-        <div ref={gridScroll} className={cn('grid grid-cols-8 gap-1', isExternal && 'max-h-48 overflow-y-auto [scrollbar-gutter:stable]')}>
+        <div ref={gridScroll} className={cn('grid grid-cols-8 gap-1', scrollable && 'max-h-48 overflow-y-auto [scrollbar-gutter:stable]')}>
           {pack.candidates.map((key) => {
             const asset = pack.icons.get(key);
             if (!asset) return null;
             const selected = key === avatar.icon;
-            const label = !isExternal && isLeadBotKey(key)
+            const label = isLeadBotKey(key)
               ? t(`sessions.leadAppearance.bot.${key}`)
               : parseGuestIconRef(key)?.iconId ?? key;
             return (
@@ -90,7 +92,7 @@ function LeadAppearancePicker({ avatar, pack, onPick, colorEditable = true }: {
                       asset={asset}
                       tintImage={pack.randomColor}
                       color={asset.kind !== 'sprite' ? iconPaint : undefined}
-                      observe={isExternal ? observe : undefined}
+                      observe={asset.kind === 'png' ? observe : undefined}
                     />
                   </button>
                 </TooltipTrigger>
@@ -122,10 +124,9 @@ function SessionLeadAppearancePicker({ session, at, stored }: { session: Session
   const { t } = useI18n();
   const avatar = useShownLeadAvatar(session.id, stored, at, session.directory);
   const packs = useLeadIconPacks(session.directory);
-  const ref = parseGuestIconRef(avatar.icon);
-  const savedPack = ref ? packs.get(`${ref.extensionId}:${ref.packId}`) : openChamberLeadIconPack;
-  const available = leadIconCandidate(savedPack, avatar.icon) !== undefined;
-  const pack = available && savedPack ? savedPack : openChamberLeadIconPack;
+  const matched = findLeadIconInPacks(packs, avatar.icon);
+  const available = matched !== null;
+  const pack = matched?.pack ?? defaultLeadIconPack;
   const shown = available ? avatar : { ...avatar, icon: derivedLeadAvatar(at).icon };
   const save = (next: LeadAvatar) => {
     if (avatar.icon === next.icon && avatar.color === next.color) return;

@@ -1,6 +1,7 @@
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { loadLeadIconPack, openChamberLeadIconPack, type LeadIconPack, type LeadImageSource } from '@/lib/leadIconPack';
+import { getBuiltInLeadIconPacks } from '@/lib/builtinLeadIconPacks';
+import { loadLeadIconPack, type LeadIconPack, type LeadImageSource } from '@/lib/leadIconPack';
 
 import { isGuestActive } from './capabilities.ts';
 import { loadMachineGuestAsset } from './machine-client.ts';
@@ -17,7 +18,7 @@ const leadImageAt = (guest: InstalledGuest, file: string, nodeId: string | null)
 };
 
 export const compileLeadIconPacks = (guests: readonly InstalledGuest[], nodeId: string | null): ReadonlyMap<string, LeadIconPack> => {
-  const packs = new Map<string, LeadIconPack>([[openChamberLeadIconPack.id, openChamberLeadIconPack]]);
+  const packs = new Map<string, LeadIconPack>(getBuiltInLeadIconPacks());
   for (const guest of guests) {
     if (!isGuestActive(guest)) continue;
     for (const manifest of guest.iconPacks ?? []) {
@@ -39,7 +40,7 @@ export const compileLeadIconPacks = (guests: readonly InstalledGuest[], nodeId: 
   return packs;
 };
 
-const builtinOnly = compileLeadIconPacks([], null);
+const builtinOnly = getBuiltInLeadIconPacks();
 const catalogs = new WeakMap<readonly InstalledGuest[], Map<string | null, ReadonlyMap<string, LeadIconPack>>>();
 
 export const useLeadIconPacks = (directory: string): ReadonlyMap<string, LeadIconPack> => {

@@ -136,7 +136,9 @@ own their contracts in `project-context/DOCUMENTATION.md` and
 
 ### Why icon packs receive image URLs from their caller
 
-Pack manifests name package-local files. The loader delegates those paths to
+Built-in packs register in `lib/builtinLeadIconPacks.ts` and merge ahead of
+approved extension packs behind one pack lookup (`findLeadIconInPacks`). Pack
+manifests name package-local files. The loader delegates those paths to
 the approved extension's asset reader, which binds them to the Lead's machine.
 Large grids load visible icons through the shared runtime object URL cache.
 A tintable pack can supply `details` keyed by icon ID.

@@ -1,8 +1,9 @@
 import { parseGuestIconRef } from '@openchamber/sdk';
 import { isHexColor } from '@/lib/colorPresets';
-import { openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
+import { defaultLeadIconPack } from '@/lib/builtinLeadIconPacks';
+import type { LeadIconPack } from '@/lib/leadIconPack';
 
-export const LEAD_BOT_KEYS = openChamberLeadIconPack.candidates;
+export const LEAD_BOT_KEYS = defaultLeadIconPack.candidates;
 
 type LeadBotKey = (typeof LEAD_BOT_KEYS)[number];
 
@@ -58,7 +59,7 @@ export const resolveLeadAvatar = (at: number, stored: StoredLeadAvatar | undefin
 
 export const leadIconForPack = (icon: string, pack: LeadIconPack): string | undefined => {
   const iconId = parseGuestIconRef(icon)?.iconId ?? icon;
-  const sameIcon = pack.id === openChamberLeadIconPack.id ? iconId : `${pack.id}:${iconId}`;
+  const sameIcon = pack.candidates.includes(iconId) ? iconId : `${pack.id}:${iconId}`;
   return pack.candidates.includes(sameIcon) ? sameIcon : pack.candidates[0];
 };
 

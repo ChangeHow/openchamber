@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
+import { defaultLeadIconPack, getBuiltInLeadIconPacks } from './builtinLeadIconPacks';
 import { derivedLeadAvatar, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, leadColorValue, resolveLeadAvatar, shuffledLeadAvatar } from './leadAvatar';
-import { loadLeadIconPack, openChamberLeadIconPack } from './leadIconPack';
+import { findLeadIconInPacks, loadLeadIconPack } from './leadIconPack';
 
 const marks = Array.from({ length: 2000 }, (_, index) => 1_764_000_000_000 + index * 7919);
 
@@ -45,14 +46,14 @@ describe('lead avatar', () => {
     const current = derivedLeadAvatar(42);
     const seen = new Set<string>();
     for (let index = 0; index < 119; index++) {
-      const next = shuffledLeadAvatar(current, () => (index + 0.5) / 119, openChamberLeadIconPack);
+      const next = shuffledLeadAvatar(current, () => (index + 0.5) / 119, defaultLeadIconPack);
       expect(next).not.toEqual(current);
       expect(LEAD_COLOR_KEYS).toContain(next.color);
       seen.add(`${next.icon}:${next.color}`);
     }
     expect(seen.size).toBe(119);
     const muted = { icon: 'cat', color: null } as const;
-    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar(muted, () => 0, openChamberLeadIconPack).color);
+    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar(muted, () => 0, defaultLeadIconPack).color);
   });
 
   test('a pack limits shuffle to its candidates and preserves color when disabled', () => {
@@ -85,5 +86,19 @@ describe('lead avatar', () => {
     const resolveImage = (path: string) => path === 'icons/one.png' ? { path: '/assets/one.png', query: '' } : undefined;
     expect(() => loadLeadIconPack({ ...pack, icons: { one: 'icons/missing.png' } }, resolveImage)).toThrow('Missing resource for test-pack/one: icons/missing.png');
     expect(() => loadLeadIconPack({ ...pack, details: { one: 'details/missing.png' } }, resolveImage)).toThrow('Missing detail resource for test-pack/one: details/missing.png');
+  });
+
+  test('pack lookup resolves built-in keys and qualified extension candidates only', () => {
+    const extPack = loadLeadIconPack({
+      id: 'ext:pixel',
+      name: 'Pixel',
+      icons: { 'ext:pixel:cat': 'cat.png', 'ext:pixel:hidden': 'hidden.png' },
+      leadAppearance: { randomColor: false, icons: ['ext:pixel:cat'] },
+    }, (path) => ({ path: `/api/guests/ext/${path}`, query: '' }));
+    const packs = new Map([...getBuiltInLeadIconPacks(), [extPack.id, extPack]]);
+    expect(findLeadIconInPacks(packs, 'cat')?.pack.id).toBe(defaultLeadIconPack.id);
+    expect(findLeadIconInPacks(packs, 'ext:pixel:cat')?.pack.id).toBe('ext:pixel');
+    expect(findLeadIconInPacks(packs, 'ext:pixel:hidden')).toBeNull();
+    expect(findLeadIconInPacks(packs, 'other:pixel:cat')).toBeNull();
   });
 });

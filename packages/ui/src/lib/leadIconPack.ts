@@ -1,5 +1,5 @@
+import { parseGuestIconRef } from '@openchamber/sdk';
 import type { GuestIconPack } from '@openchamber/sdk';
-import openChamberManifest from '@openchamber-icons/openchamber/manifest.json';
 import type { IconName } from '@/components/icon/icons';
 import { iconSpriteData } from '@/components/icon/sprite';
 
@@ -49,8 +49,23 @@ export function loadLeadIconPack<Key extends string>(
   return { id: manifest.id, name: manifest.name, icons, candidates, randomColor: manifest.leadAppearance.randomColor };
 }
 
-export const openChamberLeadIconPack = loadLeadIconPack(openChamberManifest);
-
-export const leadIconCandidate = (pack: LeadIconPack | undefined, key: string): LeadIconAsset | undefined => (
+const leadIconCandidate = (pack: LeadIconPack | undefined, key: string): LeadIconAsset | undefined => (
   pack?.candidates.includes(key) ? pack.icons.get(key) : undefined
 );
+
+export const findLeadIconInPacks = (
+  packs: ReadonlyMap<string, LeadIconPack>,
+  icon: string,
+): { pack: LeadIconPack; asset: LeadIconAsset } | null => {
+  const ref = parseGuestIconRef(icon);
+  if (ref) {
+    const pack = packs.get(`${ref.extensionId}:${ref.packId}`);
+    const asset = leadIconCandidate(pack, icon);
+    return pack && asset ? { pack, asset } : null;
+  }
+  for (const pack of packs.values()) {
+    const asset = leadIconCandidate(pack, icon);
+    if (asset) return { pack, asset };
+  }
+  return null;
+};

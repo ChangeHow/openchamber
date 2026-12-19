@@ -1,9 +1,10 @@
 import React from 'react';
 import { parseGuestIconRef } from '@openchamber/sdk';
 import { Icon } from '@/components/icon/Icon';
+import { defaultLeadIconPack, getBuiltInLeadIconPacks } from '@/lib/builtinLeadIconPacks';
 import { useLeadIconPacks } from '@/lib/guests/lead-icon-packs';
-import { derivedLeadAvatar, isLeadBotKey, leadColorValue } from '@/lib/leadAvatar';
-import { leadIconCandidate, openChamberLeadIconPack, type LeadIconAsset, type LeadImageSource } from '@/lib/leadIconPack';
+import { derivedLeadAvatar, leadColorValue } from '@/lib/leadAvatar';
+import { findLeadIconInPacks, type LeadIconAsset, type LeadImageSource } from '@/lib/leadIconPack';
 import { useRuntimeObjectUrl } from '@/lib/runtimeObjectUrl';
 import type { SessionLeadAvatar } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
@@ -60,41 +61,40 @@ function LeadPngGlyph({ src, details, color, tintImage, fallback, ...props }: Om
 
 type LeadAvatarIconProps = Omit<GlyphProps, 'asset' | 'color' | 'tintImage' | 'fallback'> & { sessionId: string; avatar: SessionLeadAvatar };
 
-function ExtensionLeadAvatarIcon({ directory, icon, packId, fallback, ...props }: Omit<GlyphProps, 'asset' | 'tintImage'> & {
+function ExtensionLeadAvatarIcon({ directory, icon, fallback, ...props }: Omit<GlyphProps, 'asset' | 'tintImage'> & {
   directory: string;
   icon: string;
-  packId: string;
 }) {
-  const pack = useLeadIconPacks(directory).get(packId);
-  const asset = leadIconCandidate(pack, icon);
-  return asset && pack ? <LeadIconGlyph
+  const matched = findLeadIconInPacks(useLeadIconPacks(directory), icon);
+  return matched ? <LeadIconGlyph
     {...props}
-    asset={asset}
-    color={pack.randomColor ? props.color : undefined}
-    tintImage={pack.randomColor}
+    asset={matched.asset}
+    color={matched.pack.randomColor ? props.color : undefined}
+    tintImage={matched.pack.randomColor}
     fallback={fallback}
   /> : fallback;
 }
 
 export function LeadAvatarIcon({ sessionId, avatar: stored, className, ...rest }: LeadAvatarIconProps): React.ReactNode {
   const avatar = useShownLeadAvatar(sessionId, stored, stored.at, stored.directory);
-  const builtin = isLeadBotKey(avatar.icon) ? openChamberLeadIconPack.icons.get(avatar.icon) : undefined;
-  const fallbackAsset = builtin ?? openChamberLeadIconPack.icons.get(derivedLeadAvatar(stored.at).icon);
+  const builtIn = findLeadIconInPacks(getBuiltInLeadIconPacks(), avatar.icon);
+  const fallbackPack = builtIn?.pack ?? defaultLeadIconPack;
+  const fallbackAsset = builtIn?.asset ?? defaultLeadIconPack.icons.get(derivedLeadAvatar(stored.at).icon);
   const color = avatar.color ? leadColorValue(avatar.color) : undefined;
   const fallback = fallbackAsset ? (
     <LeadIconGlyph
       asset={fallbackAsset}
       className={cn(className, !color && 'text-muted-foreground')}
-      color={color}
+      color={fallbackPack.randomColor ? color : undefined}
+      tintImage={fallbackPack.randomColor}
       {...rest}
     />
   ) : null;
-  const ref = builtin ? null : parseGuestIconRef(avatar.icon);
+  const ref = builtIn ? null : parseGuestIconRef(avatar.icon);
   return ref ? <ExtensionLeadAvatarIcon
     {...rest}
     directory={stored.directory}
     icon={avatar.icon}
-    packId={`${ref.extensionId}:${ref.packId}`}
     className={cn(className, !color && 'text-muted-foreground')}
     color={color}
     fallback={fallback}
