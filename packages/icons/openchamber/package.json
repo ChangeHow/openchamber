@@ -1,0 +1,7 @@
+{
+  "name": "@openchamber-icons/openchamber",
+  "private": true,
+  "exports": {
+    "./manifest.json": "./manifest.json"
+  }
+}

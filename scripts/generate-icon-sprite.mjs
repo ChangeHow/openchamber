@@ -13,7 +13,8 @@ import { resolve, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { glyphInner } from "./brand/geometry.mjs"
-import { leadBotGlyphs } from "./icons/lead-bots.mjs"
+import { leadBotGlyphs } from "../packages/icons/openchamber/lead-bots.mjs"
+import leadIconPack from "../packages/icons/openchamber/manifest.json" with { type: "json" }
 import { openInAppGlyphs } from "./icons/open-in-apps.mjs"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -463,6 +464,9 @@ for (const file of allSrcFiles) {
 
 for (const name of UNTYPED_ICON_NAMES) {
   if (!addKebabIcon(name)) console.warn(`  ⚠ Unknown icon in UNTYPED_ICON_NAMES: ${name}`)
+}
+for (const name of Object.values(leadIconPack.icons)) {
+  if (!addKebabIcon(name)) throw new Error(`Unknown icon in the OpenChamber pack: ${name}`)
 }
 
 console.log(`Found ${usedIcons.size} unique remixicon names used in source`)

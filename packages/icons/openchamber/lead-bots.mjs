@@ -1,11 +1,9 @@
-// Cut the eyes out of the silhouette so the row shows through at 12px.
 const path = (d) => `<path fill="currentColor" fill-rule="evenodd" d="${d}"/>`
 const dot = (x, y, r) => `<circle fill="currentColor" cx="${x}" cy="${y}" r="${r}"/>`
 const eyes = (y) => `M7 ${y}a1.5 1.5 0 0 1 3 0v2a1.5 1.5 0 0 1-3 0ZM14 ${y}a1.5 1.5 0 0 1 3 0v2a1.5 1.5 0 0 1-3 0Z`
 const face = (top) => path(`M8 ${top}h8a5 5 0 0 1 5 5V17a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V${top + 5}a5 5 0 0 1 5-5Z` + eyes(9.5 + top / 2))
 const underHat = face(11)
 
-// The suffix of each name is stored in avatar.icon.
 export const leadBotGlyphs = new Map([
   ["lead-bot-antenna", face(8) + dot(12, 3.5, 2.5) + path("M11 5h2v4h-2zM0 12h2v6H0zM22 12h2v6h-2z")],
   ["lead-bot-wizard", underHat + path("M1 10Q4 8 6 8L10 2Q11 0 14 1L20 4L14 4.5L18 8L23 10Z")],

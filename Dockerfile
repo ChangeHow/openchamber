@@ -7,6 +7,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY bun-patches ./bun-patches
 COPY packages/ui/package.json ./packages/ui/
+COPY packages/icons/openchamber/package.json ./packages/icons/openchamber/
 COPY packages/web/package.json ./packages/web/
 COPY packages/electron/package.json ./packages/electron/
 COPY packages/vscode/package.json ./packages/vscode/

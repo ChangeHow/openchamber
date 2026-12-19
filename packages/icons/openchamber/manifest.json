@@ -1,0 +1,33 @@
+{
+  "id": "openchamber",
+  "name": "OpenChamber",
+  "icons": {
+    "antenna": "lead-bot-antenna",
+    "wizard": "lead-bot-wizard",
+    "crown": "lead-bot-crown",
+    "halo": "lead-bot-halo",
+    "flag": "lead-bot-flag",
+    "bowler": "lead-bot-bowler",
+    "horns": "lead-bot-horns",
+    "cat": "lead-bot-cat",
+    "headphones": "lead-bot-headphones",
+    "sprout": "lead-bot-sprout",
+    "visor": "lead-bot-visor",
+    "cyclops": "lead-bot-cyclops",
+    "heart": "lead-bot-heart",
+    "bolt": "lead-bot-bolt",
+    "antlers": "lead-bot-antlers",
+    "tophat": "lead-bot-tophat",
+    "bear": "lead-bot-bear",
+    "bunny": "lead-bot-bunny",
+    "chef": "lead-bot-chef",
+    "graduate": "lead-bot-graduate",
+    "cowboy": "lead-bot-cowboy",
+    "signal": "lead-bot-signal",
+    "shades": "lead-bot-shades",
+    "glasses": "lead-bot-glasses"
+  },
+  "leadAppearance": {
+    "randomColor": true
+  }
+}

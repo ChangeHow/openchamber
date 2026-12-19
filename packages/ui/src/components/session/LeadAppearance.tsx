@@ -11,32 +11,36 @@ import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { LEAD_BOT_ICONS, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, leadColorValue, shuffledLeadAvatar, type LeadAvatar, type LeadBotKey, type LeadColorKey } from '@/lib/leadAvatar';
+import { isLeadBotKey, LEAD_COLOR_KEYS, leadColorValue, shuffledLeadAvatar, type LeadAvatar, type LeadColorKey } from '@/lib/leadAvatar';
+import { openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
 import type { Session } from '@/lib/opencode/model';
 import { getLeadAvatar, getLeadMarkAt } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useShownLeadAvatar } from '@/sync/lead-avatar-picks';
 import { pickLeadAvatar } from '@/sync/session-lead';
+import { LeadIconGlyph } from './LeadAvatarIcon';
 import { closeLeadAppearance, useLeadAppearanceRequest, type LeadAppearanceRequest } from './leadAppearanceRequest';
-
-const botLabelKey = (key: LeadBotKey): I18nKey => `sessions.leadAppearance.bot.${key}` as const;
 
 const colorLabelKey = (key: LeadColorKey): I18nKey => `sessions.leadAppearance.colorToken.${key}` as const;
 
 const BOT_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
 
-function LeadAppearancePicker({ session, at, stored }: { session: Session; at: number; stored: LeadAvatar }): React.ReactNode {
+function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick }: {
+  avatar: LeadAvatar<Key>;
+  pack: LeadIconPack<Key>;
+  onPick: (next: LeadAvatar<Key>) => void;
+}): React.ReactNode {
   const { t } = useI18n();
-  const avatar = useShownLeadAvatar(session.id, stored);
-  const save = (next: LeadAvatar) => {
+  const save = (next: LeadAvatar<Key>) => {
     if (next.icon === avatar.icon && next.color === avatar.color) return;
-    pickLeadAvatar(session.id, { at, avatar: next, directory: session.directory }, () => toast.error(t('sessions.leadAppearance.failed')));
+    onPick(next);
   };
   const presets = LEAD_COLOR_KEYS.map((key) => ({ value: key, paint: leadColorValue(key), title: t(colorLabelKey(key)), label: t(colorLabelKey(key)) }));
+  const iconPaint = pack.randomColor && avatar.color ? leadColorValue(avatar.color) : undefined;
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
+      {pack.randomColor ? <div className="space-y-2">
         <div className={SETTINGS_FIELD_LABEL_CLASS}>{t('sessions.leadAppearance.color')}</div>
         <SettingsColorField
           value={avatar.color ?? ''}
@@ -50,19 +54,23 @@ function LeadAppearancePicker({ session, at, stored }: { session: Session; at: n
             hex: t('sessions.leadAppearance.colorHexAria'),
           }}
         />
-      </div>
+      </div> : null}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className={SETTINGS_FIELD_LABEL_CLASS}>{t('sessions.leadAppearance.symbol')}</div>
-          <Button type="button" size="xs" variant="ghost" onClick={() => save(shuffledLeadAvatar(avatar, Math.random))}>
+          <Button type="button" size="xs" variant="ghost" onClick={() => save(shuffledLeadAvatar(avatar, Math.random, pack))}>
             <Icon name="shuffle" className="size-3.5" />
             {t('sessions.leadAppearance.shuffle')}
           </Button>
         </div>
         <div className="grid grid-cols-8 gap-1">
-          {LEAD_BOT_KEYS.map((key) => {
+          {pack.candidates.map((key) => {
+            const asset = pack.icons.get(key);
+            if (!asset) return null;
             const selected = key === avatar.icon;
-            const label = t(botLabelKey(key));
+            const label = pack.id === openChamberLeadIconPack.id && isLeadBotKey(key)
+              ? t(`sessions.leadAppearance.bot.${key}`)
+              : key;
             return (
               <Tooltip key={key}>
                 <TooltipTrigger asChild>
@@ -73,7 +81,12 @@ function LeadAppearancePicker({ session, at, stored }: { session: Session; at: n
                     aria-label={label}
                     className={cn(BOT_CELL_CLASS, selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-foreground hover:bg-[var(--interactive-hover)]')}
                   >
-                    <Icon name={LEAD_BOT_ICONS[key]} className="h-4 w-4" />
+                    <LeadIconGlyph
+                      asset={asset}
+                      tintImage={pack.randomColor}
+                      color={asset.kind !== 'sprite' ? iconPaint : undefined}
+                      className={asset.kind === 'sprite' ? 'h-4 w-4' : 'size-[80%]'}
+                    />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
@@ -83,6 +96,18 @@ function LeadAppearancePicker({ session, at, stored }: { session: Session; at: n
         </div>
       </div>
     </div>
+  );
+}
+
+function SessionLeadAppearancePicker({ session, at, stored }: { session: Session; at: number; stored: LeadAvatar }): React.ReactNode {
+  const { t } = useI18n();
+  const avatar = useShownLeadAvatar(session.id, stored);
+  return (
+    <LeadAppearancePicker
+      avatar={avatar}
+      pack={openChamberLeadIconPack}
+      onPick={(next) => pickLeadAvatar(session.id, { at, avatar: next, directory: session.directory }, () => toast.error(t('sessions.leadAppearance.failed')))}
+    />
   );
 }
 
@@ -101,7 +126,7 @@ export function LeadAppearanceHost(): React.ReactNode {
   const session = current ? held ?? current.session : null;
   const avatar = getLeadAvatar(session);
   const at = getLeadMarkAt(session);
-  const picker = session && avatar && at !== null && at === current?.markAt ? <LeadAppearancePicker session={session} at={at} stored={avatar} /> : null;
+  const picker = session && avatar && at !== null && at === current?.markAt ? <SessionLeadAppearancePicker session={session} at={at} stored={avatar} /> : null;
   const anchor = request?.anchor ?? null;
   const focus = React.useRef<FocusHandoff>({ request: null, interacted: false, handedOff: false, returnTo: null });
   const focusFor = (): FocusHandoff => {

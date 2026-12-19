@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { derivedLeadAvatar, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, leadColorValue, resolveLeadAvatar, shuffledLeadAvatar } from './leadAvatar';
+import { loadLeadIconPack, openChamberLeadIconPack } from './leadIconPack';
 
 const marks = Array.from({ length: 2000 }, (_, index) => 1_764_000_000_000 + index * 7919);
 
@@ -40,14 +41,37 @@ describe('lead avatar', () => {
     expect(resolveLeadAvatar(1, undefined)).toEqual(derived);
   });
 
-  test('shuffle always lands on another pair with a theme color', () => {
+  test('built-in shuffle reaches each of the other 119 pairs', () => {
     const current = derivedLeadAvatar(42);
-    for (const roll of [0, 0.25, 0.5, 0.999999, 1]) {
-      const next = shuffledLeadAvatar(current, () => roll);
-      expect(next.icon !== current.icon || next.color !== current.color).toBe(true);
+    const seen = new Set<string>();
+    for (let index = 0; index < 119; index++) {
+      const next = shuffledLeadAvatar(current, () => (index + 0.5) / 119, openChamberLeadIconPack);
+      expect(next).not.toEqual(current);
       expect(LEAD_COLOR_KEYS).toContain(next.color);
+      seen.add(`${next.icon}:${next.color}`);
     }
-    const muted = { icon: 'cat' as const, color: null };
-    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar(muted, () => 0).color);
+    expect(seen.size).toBe(119);
+    const muted = { icon: 'cat', color: null } as const;
+    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar(muted, () => 0, openChamberLeadIconPack).color);
+  });
+
+  test('a pack limits shuffle to its candidates and preserves color when disabled', () => {
+    const pack = loadLeadIconPack({
+      id: 'test-pack',
+      name: 'Test pack',
+      icons: { one: 'icons/one.png', two: 'icons/two.png', three: 'icons/three.png' },
+      details: { one: 'details/one.png' },
+      leadAppearance: { randomColor: false, icons: ['one', 'two'] },
+    }, {
+      'icons/one.png': '/assets/one.png',
+      'icons/two.png': '/assets/two.png',
+      'icons/three.png': '/assets/three.png',
+      'details/one.png': '/assets/detail-one.png',
+    });
+    expect(pack.icons.get('one')).toEqual({ kind: 'png', src: '/assets/one.png', detailsSrc: '/assets/detail-one.png' });
+    expect(pack.icons.get('two')).toEqual({ kind: 'png', src: '/assets/two.png' });
+    const current = { icon: 'one', color: '#334455' } as const;
+    expect(shuffledLeadAvatar(current, () => 0.99, pack)).toEqual({ icon: 'two', color: '#334455' });
+    expect(shuffledLeadAvatar(current, () => 0.99, { ...pack, candidates: ['one'] })).toEqual(current);
   });
 });

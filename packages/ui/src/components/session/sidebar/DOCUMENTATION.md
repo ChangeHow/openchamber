@@ -524,8 +524,8 @@ one session the user may want to open.
 
 A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
-a direction through its own workers. Its one mark is its face, one of 24 bots
-(`lead-bot-*`, `lib/leadAvatar.ts`, drawn by `LeadAvatarIcon`) in a color, in
+a direction through its own workers. Its one mark is its face, one of 24 bots in
+the OpenChamber icon pack (`packages/icons/openchamber`, drawn by `LeadAvatarIcon`), in
 the one-line row's chevron slot, the way the worktree icon
 sits in a group header: the title starts where every row's title starts, and
 with workers under it the mark gives way to the chevron on hover or focus
