@@ -1,3 +1,4 @@
+import { parseGuestIconRef } from '@openchamber/sdk';
 import { isHexColor } from '@/lib/colorPresets';
 import { openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
 
@@ -17,7 +18,7 @@ const isLeadColor = (value: string): boolean => isLeadColorKey(value) || isHexCo
 
 export const leadColorValue = (color: string): string => (isLeadColorKey(color) ? `var(--syntax-${color})` : color);
 
-export type LeadAvatar<Key extends string = LeadBotKey> = { icon: Key; color: string | null };
+export type LeadAvatar<Key extends string = string> = { icon: Key; color: string | null };
 
 type StoredLeadAvatar = { icon: string; color?: string };
 
@@ -33,7 +34,7 @@ const markHash = (at: number): number => {
   return hash >>> 0;
 };
 
-export const derivedLeadAvatar = (at: number): LeadAvatar => {
+export const derivedLeadAvatar = (at: number): LeadAvatar<LeadBotKey> => {
   const hash = markHash(at);
   return {
     icon: LEAD_BOT_KEYS[hash % LEAD_BOT_KEYS.length],
@@ -50,9 +51,15 @@ export const resolveLeadAvatar = (at: number, stored: StoredLeadAvatar | undefin
   const derived = derivedLeadAvatar(at);
   if (!stored) return derived;
   return {
-    icon: isLeadBotKey(stored.icon) ? stored.icon : derived.icon,
+    icon: isLeadBotKey(stored.icon) || parseGuestIconRef(stored.icon) ? stored.icon : derived.icon,
     color: storedColor(stored.color, derived.color),
   };
+};
+
+export const leadIconForPack = (icon: string, pack: LeadIconPack): string | undefined => {
+  const iconId = parseGuestIconRef(icon)?.iconId ?? icon;
+  const sameIcon = pack.id === openChamberLeadIconPack.id ? iconId : `${pack.id}:${iconId}`;
+  return pack.candidates.includes(sameIcon) ? sameIcon : pack.candidates[0];
 };
 
 export const shuffledLeadAvatar = <Key extends string>(current: LeadAvatar<Key>, random: () => number, pack: LeadIconPack<Key>): LeadAvatar<Key> => {

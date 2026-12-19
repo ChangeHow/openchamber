@@ -18,7 +18,8 @@ import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { toPublicLinks } from './links.js';
 import type { GuestCapability, OpenCodePluginOptionField } from '@openchamber/sdk';
 import type { GuestPackage, GuestRecord } from './contracts.js';
-import { hasErrorCode, hasErrorMessage, isString } from './input-guards.js';
+import { hasErrorCode, hasErrorMessage } from './input-guards.js';
+import { inspectGuestIconPacks, resolveGuestAssetPath } from './package-assets.js';
 
 const builtInsByStore = new Map<string, Awaited<ReturnType<typeof readBuiltInRegistry>>>();
 
@@ -35,16 +36,6 @@ export const registerBuiltInGuests = async ({ persistPath, root }: { persistPath
 
 const PANEL_ID = /^[a-z][a-z0-9-]*$/;
 
-const MIME_BY_EXT = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.json': 'application/json',
-  '.png': 'image/png',
-};
-const isGuestAssetExtension = (extension: string): extension is keyof typeof MIME_BY_EXT => extension in MIME_BY_EXT;
-
 export const isGuestPanelId = (value: unknown): value is string => typeof value === 'string' && PANEL_ID.test(value);
 
 const isGuestPackageFolder = async (packageRoot: string, relativePath: string) => {
@@ -55,57 +46,6 @@ const isGuestPackageFolder = async (packageRoot: string, relativePath: string) =
   } catch {
     return false;
   }
-};
-
-export const resolveGuestAssetPath = async (packageRoot: string, relativePath: string | undefined) => {
-  if (!isString(relativePath) || relativePath.includes('\0') || relativePath.includes('\\')) {
-    return null;
-  }
-  const segments = relativePath.split('/');
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    return null;
-  }
-  if (relativePath.startsWith('/') || relativePath.includes('://')) {
-    return null;
-  }
-
-  const rootReal = await fs.realpath(packageRoot);
-  const candidate = path.resolve(rootReal, ...segments);
-  if (candidate !== rootReal && !candidate.startsWith(rootReal + path.sep)) {
-    return null;
-  }
-
-  try {
-    const resolved = await fs.realpath(candidate);
-    if (resolved !== rootReal && !resolved.startsWith(rootReal + path.sep)) {
-      return null;
-    }
-    const stat = await fs.stat(resolved);
-    if (!stat.isFile()) {
-      return null;
-    }
-    return resolved;
-  } catch {
-    return null;
-  }
-};
-
-export const guestAssetContentType = (filePath: string) => {
-  const extension = path.extname(filePath).toLowerCase();
-  return isGuestAssetExtension(extension) ? MIME_BY_EXT[extension] ?? null : null;
-};
-
-const isGuestFrameContentType = (contentType: string) => (
-  contentType.startsWith('text/html') || contentType.startsWith('text/javascript')
-);
-
-export const resolveGuestServedFile = async (packageRoot: string, relativePath: string, { hasRuntime = true } = {}) => {
-  const filePath = await resolveGuestAssetPath(packageRoot, relativePath);
-  const contentType = filePath ? guestAssetContentType(filePath) : null;
-  if (contentType && !hasRuntime && isGuestFrameContentType(contentType)) {
-    return null;
-  }
-  return filePath && contentType ? { filePath, contentType } : null;
 };
 
 export const resolveGuestPackageRoot = async (rawPath: string | null | undefined) => {
@@ -325,6 +265,12 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
     }
     guest.providerLogos = { ...providerLogos };
   }
+  const iconPackPaths = parsed.manifest.contributes.iconPacks;
+  if (iconPackPaths) {
+    const inspected = await inspectGuestIconPacks(packageRoot, iconPackPaths);
+    if (!inspected.ok) return inspected;
+    guest.iconPacks = inspected.packs;
+  }
   if (parsed.manifest.contributes.service) {
     const serviceEntry = await resolveGuestAssetPath(packageRoot, parsed.manifest.contributes.service.entry);
     if (!serviceEntry) {
@@ -532,6 +478,9 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   if (guest.providerLogos) {
     row.providerLogos = { ...guest.providerLogos };
   }
+  if (guest.iconPacks) {
+    row.iconPacks = guest.iconPacks;
+  }
   const granted = Array.isArray(guest.capabilityGrants) ? guest.capabilityGrants : [];
   row.capabilities = {
     requested: requestedGuestCapabilities(guest),
@@ -664,8 +613,8 @@ export const onGuestCheckoutRecovered = (persistPath: string, listener: (guestId
   recoveryListeners.set(persistPath, listener);
 };
 
-export const listInstalledGuests = async ({ persistPath, underCheckoutLock = false }: { persistPath: string; underCheckoutLock?: boolean }) => {
-  const cached = persistPath && !underCheckoutLock ? catalogCache.get(persistPath) : undefined;
+export const listInstalledGuests = async ({ persistPath, underCheckoutLock = false, fresh = false }: { persistPath: string; underCheckoutLock?: boolean; fresh?: boolean }) => {
+  const cached = persistPath && !underCheckoutLock && !fresh ? catalogCache.get(persistPath) : undefined;
   const publication = await fs.stat(persistPath, { bigint: true })
     .then(({ ino, mtimeNs, ctimeNs, size }) => `${ino}:${mtimeNs}:${ctimeNs}:${size}`)
     .catch((error: Error) => {
@@ -756,7 +705,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
       ? stored.gitOrigins[root] ?? stored.gitOrigins[storedPath]
       : undefined;
     const pendingPin = stored.importedApprovals?.[guest.id] === true && stored.portableSources?.[storedPath]?.pinPending === true;
-    guests.push({
+    const row = {
       ...withSource(guest, source, root),
       gitOrigin,
       capabilityGrants: effectiveGrants(
@@ -770,7 +719,9 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
       socketBindings,
       revision: packageRevisions.get(persistPath)?.get(guest.id) ?? 0,
       storageDescriptor: { id: guest.id, storedPath, builtIn: false },
-    });
+    };
+    if (!loaded) delete row.iconPacks;
+    guests.push(row);
   }
 
   const descriptors = guests.flatMap((guest) => guest.storageDescriptor ? [guest.storageDescriptor] : []);
@@ -794,4 +745,15 @@ export const findInstalledGuest = async (id: string, persistPath: string) => {
   }
   const guests = await listInstalledGuests({ persistPath });
   return guests.find((guest) => guest.id === id) ?? null;
+};
+
+export const hasAvailableGuestIconPack = async (persistPath: string, guestId: string, packId: string, iconId?: string): Promise<boolean> => {
+  const guests = await listInstalledGuests({ persistPath, fresh: true });
+  const guest = guests.find((candidate) => candidate.id === guestId);
+  if (!guest || guest.enabled === false || !requestedGuestCapabilities(guest).every((capability) => guest.capabilityGrants.includes(capability))) {
+    return false;
+  }
+  const pack = guest.iconPacks?.find((candidate) => candidate.id === packId);
+  if (!pack) return false;
+  return iconId === undefined || (Object.hasOwn(pack.icons, iconId) && (pack.leadAppearance.icons?.includes(iconId) ?? true));
 };

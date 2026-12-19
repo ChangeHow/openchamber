@@ -5,6 +5,7 @@ import type {
   GuestBlockContribution,
   GuestCapability,
   GuestCommandContribution,
+  GuestIconPack,
   GuestLinkAction,
   GuestSurfaceDock,
   GuestToolContribution,
@@ -63,6 +64,7 @@ export type InstalledGuest = {
   opencodePlugin?: true;
   opencodePluginOptions?: OpenCodePluginOptionField[];
   providerLogos?: Record<string, string>;
+  iconPacks?: GuestIconPack[];
   mentions?: { label: string };
   links?: PublicGuestLinks;
   needsConfiguration?: string;

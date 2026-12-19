@@ -1,5 +1,6 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
+import { parseGuestIconRef } from '@openchamber/sdk';
 import { Icon } from '@/components/icon/Icon';
 import { SETTINGS_FIELD_LABEL_CLASS } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
@@ -8,13 +9,17 @@ import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { SettingsColorField } from '@/components/sections/shared/SettingsColorField';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { useDeviceInfo } from '@/lib/device';
+import { useLeadIconPacks } from '@/lib/guests/lead-icon-packs';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { isLeadBotKey, LEAD_COLOR_KEYS, leadColorValue, shuffledLeadAvatar, type LeadAvatar, type LeadColorKey } from '@/lib/leadAvatar';
-import { openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
+import { derivedLeadAvatar, isLeadBotKey, LEAD_COLOR_KEYS, leadColorValue, leadIconForPack, shuffledLeadAvatar, type LeadAvatar, type LeadColorKey } from '@/lib/leadAvatar';
+import { leadIconCandidate, openChamberLeadIconPack, type LeadIconPack } from '@/lib/leadIconPack';
 import type { Session } from '@/lib/opencode/model';
 import { getLeadAvatar, getLeadMarkAt } from '@/lib/sessionLead';
+import { useHeightMorph } from '@/lib/motion/useSizeMorph';
 import { cn } from '@/lib/utils';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useShownLeadAvatar } from '@/sync/lead-avatar-picks';
@@ -26,25 +31,25 @@ const colorLabelKey = (key: LeadColorKey): I18nKey => `sessions.leadAppearance.c
 
 const BOT_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
 
-function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick }: {
+function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick, colorEditable = true }: {
   avatar: LeadAvatar<Key>;
   pack: LeadIconPack<Key>;
   onPick: (next: LeadAvatar<Key>) => void;
+  colorEditable?: boolean;
 }): React.ReactNode {
   const { t } = useI18n();
-  const save = (next: LeadAvatar<Key>) => {
-    if (next.icon === avatar.icon && next.color === avatar.color) return;
-    onPick(next);
-  };
   const presets = LEAD_COLOR_KEYS.map((key) => ({ value: key, paint: leadColorValue(key), title: t(colorLabelKey(key)), label: t(colorLabelKey(key)) }));
   const iconPaint = pack.randomColor && avatar.color ? leadColorValue(avatar.color) : undefined;
+  const isExternal = pack.id !== openChamberLeadIconPack.id;
+  const gridScroll = React.useRef<HTMLDivElement>(null);
+  const observe = useIntersectionRows(gridScroll, isExternal, 32);
   return (
     <div className="space-y-4">
-      {pack.randomColor ? <div className="space-y-2">
+      {pack.randomColor && colorEditable ? <div className="space-y-2">
         <div className={SETTINGS_FIELD_LABEL_CLASS}>{t('sessions.leadAppearance.color')}</div>
         <SettingsColorField
           value={avatar.color ?? ''}
-          onChange={(color) => save({ icon: avatar.icon, color: color || null })}
+          onChange={(color) => onPick({ icon: avatar.icon, color: color || null })}
           presets={presets}
           hexAlways
           labels={{
@@ -58,34 +63,34 @@ function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick }: {
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className={SETTINGS_FIELD_LABEL_CLASS}>{t('sessions.leadAppearance.symbol')}</div>
-          <Button type="button" size="xs" variant="ghost" onClick={() => save(shuffledLeadAvatar(avatar, Math.random, pack))}>
+          <Button type="button" size="xs" variant="ghost" onClick={() => onPick(shuffledLeadAvatar(avatar, Math.random, pack))}>
             <Icon name="shuffle" className="size-3.5" />
             {t('sessions.leadAppearance.shuffle')}
           </Button>
         </div>
-        <div className="grid grid-cols-8 gap-1">
+        <div ref={gridScroll} className={cn('grid grid-cols-8 gap-1', isExternal && 'max-h-48 overflow-y-auto [scrollbar-gutter:stable]')}>
           {pack.candidates.map((key) => {
             const asset = pack.icons.get(key);
             if (!asset) return null;
             const selected = key === avatar.icon;
-            const label = pack.id === openChamberLeadIconPack.id && isLeadBotKey(key)
+            const label = !isExternal && isLeadBotKey(key)
               ? t(`sessions.leadAppearance.bot.${key}`)
-              : key;
+              : parseGuestIconRef(key)?.iconId ?? key;
             return (
               <Tooltip key={key}>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={() => save({ icon: key, color: avatar.color })}
+                    onClick={() => onPick({ icon: key, color: avatar.color })}
                     aria-pressed={selected}
                     aria-label={label}
                     className={cn(BOT_CELL_CLASS, selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-foreground hover:bg-[var(--interactive-hover)]')}
                   >
-                    <LeadIconGlyph
+                    <LeadPickerGlyph
                       asset={asset}
                       tintImage={pack.randomColor}
                       color={asset.kind !== 'sprite' ? iconPaint : undefined}
-                      className={asset.kind === 'sprite' ? 'h-4 w-4' : 'size-[80%]'}
+                      observe={isExternal ? observe : undefined}
                     />
                   </button>
                 </TooltipTrigger>
@@ -99,15 +104,51 @@ function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick }: {
   );
 }
 
+function LeadPickerGlyph({ observe, asset, ...props }: Pick<React.ComponentProps<typeof LeadIconGlyph>, 'asset' | 'color' | 'tintImage'> & {
+  observe?: ReturnType<typeof useIntersectionRows>;
+}) {
+  const [visible, setVisible] = React.useState(false);
+  const marker = React.useCallback((node: HTMLSpanElement | null) => {
+    if (node && observe) return observe(node, setVisible);
+  }, [observe]);
+  return observe ? (
+    <span ref={marker} className="flex size-[80%] items-center justify-center">
+      {visible ? <LeadIconGlyph asset={asset} {...props} className="size-full" /> : null}
+    </span>
+  ) : <LeadIconGlyph asset={asset} {...props} className="h-4 w-4" />;
+}
+
 function SessionLeadAppearancePicker({ session, at, stored }: { session: Session; at: number; stored: LeadAvatar }): React.ReactNode {
   const { t } = useI18n();
-  const avatar = useShownLeadAvatar(session.id, stored);
+  const avatar = useShownLeadAvatar(session.id, stored, at, session.directory);
+  const packs = useLeadIconPacks(session.directory);
+  const ref = parseGuestIconRef(avatar.icon);
+  const savedPack = ref ? packs.get(`${ref.extensionId}:${ref.packId}`) : openChamberLeadIconPack;
+  const available = leadIconCandidate(savedPack, avatar.icon) !== undefined;
+  const pack = available && savedPack ? savedPack : openChamberLeadIconPack;
+  const shown = available ? avatar : { ...avatar, icon: derivedLeadAvatar(at).icon };
+  const save = (next: LeadAvatar) => {
+    if (avatar.icon === next.icon && avatar.color === next.color) return;
+    pickLeadAvatar(session.id, { at, avatar: next, directory: session.directory }, () => toast.error(t('sessions.leadAppearance.failed')));
+  };
   return (
-    <LeadAppearancePicker
-      avatar={avatar}
-      pack={openChamberLeadIconPack}
-      onPick={(next) => pickLeadAvatar(session.id, { at, avatar: next, directory: session.directory }, () => toast.error(t('sessions.leadAppearance.failed')))}
-    />
+    <div className="space-y-4">
+      {packs.size > 1 ? (
+        <Select value={pack.id} onValueChange={(id) => {
+          const nextPack = packs.get(id);
+          const icon = nextPack && leadIconForPack(avatar.icon, nextPack);
+          if (icon) save({ icon, color: avatar.color });
+        }}>
+          <SelectTrigger aria-label={t('sessions.leadAppearance.pack')} className="max-w-full">
+            <SelectValue><bdi className="truncate">{pack.name}</bdi></SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {[...packs.values()].map((choice) => <SelectItem key={choice.id} value={choice.id}><bdi>{choice.name}</bdi></SelectItem>)}
+          </SelectContent>
+        </Select>
+      ) : null}
+      <LeadAppearancePicker key={pack.id} avatar={shown} pack={pack} colorEditable={available} onPick={save} />
+    </div>
   );
 }
 
@@ -128,6 +169,8 @@ export function LeadAppearanceHost(): React.ReactNode {
   const at = getLeadMarkAt(session);
   const picker = session && avatar && at !== null && at === current?.markAt ? <SessionLeadAppearancePicker session={session} at={at} stored={avatar} /> : null;
   const anchor = request?.anchor ?? null;
+  const popupRef = React.useRef<HTMLDivElement>(null);
+  useHeightMorph(popupRef);
   const focus = React.useRef<FocusHandoff>({ request: null, interacted: false, handedOff: false, returnTo: null });
   const focusFor = (): FocusHandoff => {
     if (focus.current.request !== request) focus.current = { request, interacted: false, handedOff: false, returnTo: null };
@@ -160,6 +203,7 @@ export function LeadAppearanceHost(): React.ReactNode {
       <Popover.Portal>
         <Popover.Positioner anchor={anchor.at} side={anchor.side} align="start" sideOffset={6} collisionPadding={8} className="z-[120]">
           <Popover.Popup
+            ref={popupRef}
             aria-label={t('sessions.leadAppearance.title')}
             className={cn(dropdownMenuPopupClass, 'w-[22.5rem] max-w-[calc(100vw-2rem)] p-3')}
             finalFocus={() => focusFor().returnTo ?? true}

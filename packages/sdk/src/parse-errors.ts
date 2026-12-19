@@ -35,4 +35,5 @@ export type ParseManifestErrorCode =
   | 'invalid-commands'
   | 'invalid-tools'
   | 'invalid-provider-logos'
+  | 'invalid-icon-packs'
   | 'invalid-file-editors';

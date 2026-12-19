@@ -5,6 +5,8 @@ import { GUEST_PROVIDER_LOGOS_MAX, GUEST_TONES, GUEST_TOOL_CARD_FIELDS_MAX, GUES
 import type { JsonValue } from './contract.ts';
 import type { LinksContribution } from './manifest.ts';
 import { parseManifest, parseManifestJson } from './parse.ts';
+import { GUEST_ICON_PACKS_MAX, GUEST_ICON_PACK_ICONS_MAX, parseGuestIconRef } from './index.ts';
+import { guestIconPackSchema, guestIconPacksSchema } from './schemas.ts';
 import { WAIT_CHECK_INTERVAL_DEFAULT, toPublicWaits } from './waits.ts';
 
 const validBlock = {
@@ -1257,6 +1259,57 @@ describe('page-less extensions', () => {
   const withContributes = (extra: Partial<Omit<OpenChamberContributes, 'panel'>>) => parseManifest({
     apiVersion: 1,
     contributes: { panel: pageless, ...extra },
+  });
+
+  test('icon packs need no page or capability and list distinct package JSON files', () => {
+    const iconPacks = ['pixel/icon-pack.json', 'silhouette/icon-pack.json'];
+    const result = withContributes({ iconPacks });
+    expect(result).toMatchObject({ ok: true, manifest: { contributes: { iconPacks } } });
+    if (result.ok) expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual([]);
+    const longest = `${'a/'.repeat(16)}${'b'.repeat(463)}.json`;
+    expect(withContributes({ iconPacks: [longest] }).ok).toBe(true);
+    for (const paths of [[], ['a.json', 'a.json'], ['../a.json'], ['https://example.org/a.json'], ['a.png'],
+      ['art/.detail/pack.json'], ['art/.pack.json'], [`a${longest}`], [`${'a/'.repeat(17)}pack.json`],
+      Array.from({ length: GUEST_ICON_PACKS_MAX + 1 }, (_, i) => `${i}.json`)]) {
+      expect(withContributes({ iconPacks: paths })).toMatchObject({ ok: false, code: 'invalid-icon-packs' });
+    }
+  });
+
+  test('pack and catalog images stay within machine file limits after adding the manifest folder', () => {
+    const pack = { id: 'mono', name: 'Mono', leadAppearance: { randomColor: true } };
+    const boundary = `${'a/'.repeat(16)}${'b'.repeat(464)}.png`;
+    const catalog = (image: string, detail: string) => guestIconPacksSchema.safeParse([{
+      ...pack, icons: { cat: image }, details: { cat: detail },
+    }]).success;
+    expect(catalog(boundary, 'art/eyes.dark.PNG')).toBe(true);
+    for (const path of ['art/.detail/cat.png', 'art/.cat.png', `a${boundary}`, `${'a/'.repeat(17)}cat.png`]) {
+      expect(catalog(path, 'eyes.png')).toBe(false);
+      expect(catalog('cat.png', path)).toBe(false);
+    }
+  });
+
+  test('each pack owns its PNG paths, detail layers and ordered Lead candidates', () => {
+    const pixel = { id: 'pixel', name: 'Pixel', icons: { '025': 'icons/025.png' }, leadAppearance: { randomColor: false } };
+    const mono = { ...pixel, id: 'mono', details: { '025': 'details/025.png' }, leadAppearance: { randomColor: true, icons: ['025'] } };
+    expect(guestIconPacksSchema.parse([pixel, mono])).toEqual([pixel, mono]);
+    expect(guestIconPacksSchema.safeParse([pixel, pixel]).success).toBe(false);
+    const tooMany = Object.fromEntries(Array.from({ length: GUEST_ICON_PACK_ICONS_MAX + 1 }, (_, i) => [i, `${i}.png`]));
+    for (const change of [
+      { id: 'pack:id' }, { name: ' ' }, { icons: {} }, { icons: tooMany }, { icons: { 'bad:key': 'icon.png' } },
+      { icons: { ...pixel.icons, ['__proto__']: 'icon.png' } },
+      { icons: { a: '../icon.png' } }, { icons: { a: 'icon.svg' } }, { details: { '025': '/025.png' } },
+      { details: { absent: 'a.png' } }, { leadAppearance: {} }, { unknown: true },
+    ]) expect(guestIconPackSchema.safeParse({ ...pixel, ...change }).success).toBe(false);
+    for (const icons of [[], ['025', '025'], ['constructor'], ['absent']]) {
+      expect(guestIconPackSchema.safeParse({ ...pixel, leadAppearance: { randomColor: false, icons } }).success).toBe(false);
+    }
+  });
+
+  test('a stored extension icon has three unambiguous identity parts', () => {
+    expect(parseGuestIconRef('poke-chamber:Pack.1:025_A')).toEqual({ extensionId: 'poke-chamber', packId: 'Pack.1', iconId: '025_A' });
+    for (const value of ['cat', 'X:mono:025', 'x::025', 'x:mono:', 'x:mono:025:', 'x:mono:../a', `x:mono:${'x'.repeat(129)}`]) {
+      expect(parseGuestIconRef(value)).toBeNull();
+    }
   });
 
   test('provider logos need no page and no capability', () => {

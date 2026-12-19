@@ -524,8 +524,8 @@ one session the user may want to open.
 
 A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
-a direction through its own workers. Its one mark is its face, one of 24 bots in
-the OpenChamber icon pack (`packages/icons/openchamber`, drawn by `LeadAvatarIcon`), in
+a direction through its own workers. Its one mark is its face, drawn by
+`LeadAvatarIcon` from the OpenChamber pack or an approved extension pack, in
 the one-line row's chevron slot, the way the worktree icon
 sits in a group header: the title starts where every row's title starts, and
 with workers under it the mark gives way to the chevron on hover or focus
@@ -551,8 +551,12 @@ Hand to a lead's own trigger, the digest track waiting on its lead.
   with no write.
 - `lead.avatar = { icon, color }` is stored only when the user picks in
   Appearance, always whole. `color` is `none` for the muted default; a
-  missing color also reads as none. A stored bot this build does not know
-  falls back to the derived bot and keeps the stored color.
+  missing color also reads as none. The 24 built-in bots keep their unqualified
+  keys. An extension icon is stored as `extensionId:packId:iconId`. If the pack
+  or image is unavailable, or the icon is no longer a Lead candidate, the
+  derived bot shows with the stored color. The fallback makes no metadata write.
+  The picker hides color editing while the stored choice is unavailable. Restoring
+  the candidate restores the face. VS Code always draws the built-in pack.
 - A color is a theme token stored by key, or a hex the user chose by hand;
   random colors are theme tokens only. The keys are `keyword`, `string`,
   `number`, `function`, `type` (`LEAD_COLOR_KEYS`), painted as

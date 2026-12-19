@@ -126,20 +126,22 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   small model; unavailable configuration disables it with an explanation.
 - The Lead appearance picker receives a loaded icon pack and an avatar. Its
   grid and Shuffle share the ordered `leadAppearance.icons` subset or the
-  manifest's icon keys when omitted. A pack with `randomColor: false` displays
-  the image's own colors, and Shuffle preserves the stored color. App sessions
-  use the built-in OpenChamber pack and retain their existing `{ icon, color }`
-  storage format.
+  manifest's icon keys when omitted. Switching packs saves the icon with the
+  same ID when it is a candidate, otherwise the first candidate. A pack with
+  `randomColor: false` displays the image's own colors and hides the color
+  controls. Switching packs and shuffling in a full-color pack preserve the
+  saved color. The pack selector only appears when the Lead can use another pack.
 
 ## Decisions
 
 ### Why icon packs receive image URLs from their caller
 
-Pack manifests name package-local files. The loader resolves those names
-against the caller's asset map so a manifest cannot make the picker fetch an
-arbitrary URL. A tintable pack can also supply `details` keyed by icon ID. This
-image layer shares the base image's dimensions and draws in its own colors above
-the tinted mask.
+Pack manifests name package-local files. The loader delegates those paths to
+the approved extension's asset reader, which binds them to the Lead's machine.
+Large grids load the visible icons and their neighbors through the shared
+background network lane. A tintable pack can supply `details` keyed by icon ID.
+The detail image shares the base image's dimensions and keeps its own colors
+above the tinted mask.
 
 ### Why the branch picker explicitly focuses its input
 

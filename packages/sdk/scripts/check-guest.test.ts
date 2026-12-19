@@ -45,6 +45,30 @@ describe('openchamber-guest-check', () => {
     expect(result.text).toContain('main.js');
   });
 
+  test('checks icon pack assets relative to the JSON file without a panel entry', async () => {
+    const root = await packageWith({ panel: { id: 'x', name: 'X', icon: 'window' }, iconPacks: ['mono/icons.json'] }, {
+      'mono/icons.json': JSON.stringify({ id: 'mono', name: 'Mono', icons: { cat: 'cat.png' }, details: { cat: 'eyes.png' }, leadAppearance: { randomColor: true } }),
+      'mono/cat.png': 'image',
+    });
+    expect(check(root).text).toContain('eyes.png');
+    await writeFile(join(root, 'mono/eyes.png'), 'detail');
+    expect(check(root).code).toBe(0);
+  });
+
+  test('the manifest folder counts toward the machine image path limits', async () => {
+    const deep = `${'a/'.repeat(16)}cat.png`;
+    const long = `${'x'.repeat(247)}/${'y'.repeat(247)}.png`;
+    const root = await packageWith({ panel: { id: 'x', name: 'X', icon: 'window' }, iconPacks: ['mono/icons.json'] }, {
+      'mono/icons.json': JSON.stringify({ id: 'mono', name: 'Mono', icons: { cat: deep }, details: { cat: long }, leadAppearance: { randomColor: true } }),
+      [`mono/${deep}`]: 'image',
+      [`mono/${long}`]: 'detail',
+    });
+    const result = check(root);
+    expect(result.code).toBe(1);
+    expect(result.text).toContain(`mono/${deep} exceeds`);
+    expect(result.text).toContain(`mono/${long} exceeds`);
+  });
+
   test('names a provider logo the install would refuse', async () => {
     const logoPanel = { id: 'x', name: 'X', icon: 'window' };
     const missing = check(await packageWith({ panel: logoPanel, providerLogos: { acme: 'acme.svg' } }, {}));

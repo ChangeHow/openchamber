@@ -1,25 +1,40 @@
 // A machine's extensions as the hub hands them to its window: the list trimmed, every file as a download
 // that no browser opens as a page, and only the calls a panel needs.
 
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { registerNodeGuestRoutes } from './guests.js';
+import { registerGuestRoutes } from '../guests/routes.js';
+import { MACHINE_GUEST_CATALOG_BYTES_MAX } from '../guests/machine-catalog.js';
 
 const NODE = 'a1b2c3d4e5f6';
 const ROUTE = `/api/openchamber/nodes/${NODE}/guests`;
+const MACHINE_CATALOG = '/api/guests?view=machine';
+const MACHINE_ACCESS = '/api/guests?view=machine-access';
 const ROW = {
   id: 'print-queue', name: 'Print queue', icon: 'icon.svg', entry: 'panel/index.html',
   capabilities: { requested: ['sessions'], granted: ['sessions'] },
 };
 
 const servers = [];
-afterEach(() => {
+const roots = [];
+afterEach(async () => {
   vi.unstubAllEnvs();
   for (const server of servers.splice(0)) server.close();
+  await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
+
+const listen = async (app) => {
+  const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
+  servers.push(server);
+  return `http://127.0.0.1:${server.address().port}`;
+};
 
 const startHub = async (answer, { isHubCaller = false, machinesAllowed = true, respond = () => answer } = {}) => {
   const sent = [];
@@ -47,9 +62,8 @@ const startHub = async (answer, { isHubCaller = false, machinesAllowed = true, r
       },
     } : null,
   });
-  const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
-  servers.push(server);
-  const ask = (path, body, method = 'POST') => fetch(`http://127.0.0.1:${server.address().port}${path}`, body && {
+  const origin = await listen(app);
+  const ask = (path, body, method = 'POST') => fetch(`${origin}${path}`, body && {
     method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   return { ask, sent, wanted };
@@ -59,7 +73,7 @@ describe('a machine\'s extensions on the hub', () => {
   it('keeps the created session when its first message fails and links before sending', async () => {
     const bodies = [];
     const hub = await startHub(null, { respond: ({ path, body }) => {
-      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install', capabilities: { requested: ['sessions', 'prompt'], granted: ['sessions', 'prompt'] } }] } };
+      if (path === MACHINE_ACCESS) return { body: { guests: [{ ...ROW, enabled: true, storageId: 'printer-install', capabilities: { requested: ['sessions', 'prompt'], granted: ['sessions', 'prompt'] } }] } };
       if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', worktrees: [] }] } };
       bodies.push(JSON.parse(body.toString()));
       if (path === '/api/openchamber/sessions') return { body: { sessionId: 'ses_1', directory: '/shop', promptDispatched: false } };
@@ -88,7 +102,7 @@ describe('a machine\'s extensions on the hub', () => {
   });
   it('refuses an unknown project or checkout before creating a machine session', async () => {
     const hub = await startHub(null, { respond: ({ path }) => {
-      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install' }] } };
+      if (path === MACHINE_ACCESS) return { body: { guests: [{ ...ROW, enabled: true, storageId: 'printer-install' }] } };
       if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', projectId: 'shop', worktrees: [] }] } };
       throw new Error(`Unexpected request: ${path}`);
     } });
@@ -107,9 +121,9 @@ describe('a machine\'s extensions on the hub', () => {
   it('does not transfer a pending start to a newly approved installation with the same id', async () => {
     const approve = (storageId) => hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId }, 'PUT');
     const hub = await startHub(null, { respond: async ({ path }) => {
-      if (path === '/api/guests') {
+      if (path === MACHINE_ACCESS) {
         await approve('replacement');
-        return { body: { guests: [{ ...ROW, storageId: 'replacement' }] } };
+        return { body: { guests: [{ ...ROW, enabled: true, storageId: 'replacement' }] } };
       }
       if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', worktrees: [] }] } };
       return { body: { sessionId: 'ses_wrong', directory: '/shop', promptDispatched: false } };
@@ -127,7 +141,7 @@ describe('a machine\'s extensions on the hub', () => {
   it('covers every worktree with one saved chat permission', async () => {
     const starts = [];
     const hub = await startHub(null, { respond: ({ path, body }) => {
-      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install', capabilities: { requested: ['sessions'], granted: ['sessions'] } }] } };
+      if (path === MACHINE_ACCESS) return { body: { guests: [{ ...ROW, enabled: true, storageId: 'printer-install', capabilities: { requested: ['sessions'], granted: ['sessions'] } }] } };
       if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', projectId: 'shop', worktrees: [{ directory: '/shop/worktree', branch: 'fix' }] }] } };
       if (path === '/api/openchamber/sessions') {
         const parsed = JSON.parse(body.toString());
@@ -148,9 +162,30 @@ describe('a machine\'s extensions on the hub', () => {
     expect((await start('/shop')).status).toBe(200);
     expect(starts).toEqual(['/shop/worktree', '/shop']);
   });
+  it('refuses missing access fields and unreadable catalogs before starting a chat', async () => {
+    const row = { id: ROW.id, storageId: 'printer-install', enabled: true, capabilities: ROW.capabilities };
+    let machine = { body: { guests: [row] } };
+    const hub = await startHub(null, { respond: ({ path }) => path === MACHINE_ACCESS
+      ? machine : { body: { projects: [{ directory: '/shop', worktrees: [] }] } } });
+    await hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId: row.storageId }, 'PUT');
+    const start = () => hub.ask(`${ROUTE}/${ROW.id}/start-session`, {
+      directory: '/shop', message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-1',
+        payload: { providerId: ROW.id, id: 'T1', title: 'Ticket', url: 'https://example.org/T1' },
+      },
+    });
+    for (const field of Object.keys(row)) {
+      machine = { body: { guests: [{ ...row, [field]: undefined }] } };
+      expect(await (await start()).json()).toMatchObject({ error: 'NOT_GRANTED' });
+    }
+    machine = { status: 500, body: { error: 'Could not read the catalog' } };
+    expect(await (await start()).json()).toMatchObject({ error: 'node_unreachable' });
+    expect(hub.sent.every(({ method }) => method === 'GET')).toBe(true);
+  });
+
   it('only forwards generation to the approved extension and stops after revocation', async () => {
     let storageId = 'printer-install';
-    const hub = await startHub(null, { respond: ({ path }) => path === '/api/guests'
+    const hub = await startHub(null, { respond: ({ path }) => path === MACHINE_CATALOG
       ? { body: { guests: [{ ...ROW, id: 'printer', storageId }] } } : { body: { ok: true, result: { text: 'Ready' } } } });
     const generate = (id) => hub.ask(`${ROUTE}/${id}/generate`, { prompt: 'Status?' });
     const grant = (allowed) => hub.ask(`${ROUTE}/printer/chat-permission`, { allowed, storageId }, 'PUT');
@@ -169,7 +204,7 @@ describe('a machine\'s extensions on the hub', () => {
     const hub = await startHub({ body: { guests: [{ ...ROW, origins: ['https://example.com'], packagePath: '/home/me/ext' }, { id: '../up' }] } });
     const answer = await hub.ask(ROUTE);
     expect(await answer.json()).toEqual({ guests: [ROW] });
-    expect(hub.sent).toEqual([{ id: NODE, method: 'GET', path: '/api/guests' }]);
+    expect(hub.sent).toEqual([{ id: NODE, method: 'GET', path: MACHINE_CATALOG }]);
     expect(hub.wanted).toEqual([NODE]);
   });
 
@@ -204,6 +239,148 @@ describe('a machine\'s extensions on the hub', () => {
     expect((await svg.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.svg', logo: 'dark&x=1' })).status).toBe(400);
     const heavy = await startHub({ body: { raw: 'x'.repeat(1024 * 1024 + 1) } });
     expect((await heavy.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.png', logo: 'dark' })).status).toBe(502);
+  });
+
+  it('keeps valid icon packs and serves their PNG through the file proxy', async () => {
+    const path = 'pack/drawings/cat.png';
+    const pack = { id: 'painted', name: 'Painted', icons: { cat: path }, leadAppearance: { randomColor: false } };
+    const guests = [{ ...ROW, iconPacks: [pack] }, { ...ROW, id: 'bad-packs', iconPacks: [pack, pack] }];
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+    const hub = await startHub(null, {
+      respond: (request) => request.path === MACHINE_CATALOG
+        ? { body: { guests } }
+        : { headers: { 'content-type': 'image/png' }, body: { raw: png } },
+    });
+
+    expect(await (await hub.ask(ROUTE)).json()).toEqual({ guests: [guests[0], { ...ROW, id: 'bad-packs' }] });
+    const image = await hub.ask(`${ROUTE}/print-queue/file`, { path });
+    expect(image.status).toBe(200);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    expect(image.headers.get('x-openchamber-file-type')).toBe('image/png');
+    expect(image.headers.get('content-disposition')).toBe('attachment');
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'pack/../cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'pack/.drawings/cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'dir/'.repeat(17) + 'cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'x'.repeat(497) + '.png' })).status).toBe(400);
+    expect(hub.sent).toEqual([
+      { id: NODE, method: 'GET', path: MACHINE_CATALOG },
+      { id: NODE, method: 'GET', path: `/api/guests/print-queue/${path}` },
+    ]);
+  });
+
+  it('keeps all guest rows and later small packs when installed packs exceed the machine budget', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-machine-icon-packs-'));
+    roots.push(root);
+    const app = express();
+    registerGuestRoutes(app, { openchamberDataDir: path.join(root, 'state'), resolveGitBinaryForSpawn: () => 'git', onGuestsChanged: () => {} });
+    const origin = await listen(app);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+    const directory = Array(4).fill('p'.repeat(120)).join('/');
+    const icons = Object.fromEntries(Array.from({ length: 2048 }, (_, index) => [`${'icon'.repeat(20)}${index}`, 'cat.png']));
+    const iconPack = (id, icons, details) => ({ id, name: id, icons, details, leadAppearance: { randomColor: false } });
+    const install = async (id, count = 0) => {
+      const packageRoot = path.join(root, id);
+      const folder = count > 1 ? directory : '';
+      const manifests = Array.from({ length: count }, (_, index) => path.posix.join(folder, `pack-${index}.json`));
+      await fs.mkdir(path.join(packageRoot, folder), { recursive: true });
+      await fs.writeFile(path.join(packageRoot, folder, 'cat.png'), png);
+      for (const [index, manifest] of manifests.entries()) {
+        const pack = count > 1 ? iconPack(`pack-${index}`, icons, icons) : iconPack(`pack-${index}`, { cat: 'cat.png' });
+        await fs.writeFile(path.join(packageRoot, manifest), JSON.stringify(pack));
+      }
+      const contributes = count ? { iconPacks: manifests } : {
+        panel: { id, name: id, icon: 'image', entry: 'index.html' }, capabilities: ['sessions'],
+      };
+      if (!count) await fs.writeFile(path.join(packageRoot, 'index.html'), '<!doctype html>');
+      await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+        name: id, version: '1.0.0', openchamber: { apiVersion: 1, id, name: id, icon: 'image', contributes },
+      }));
+      const response = await fetch(`${origin}/api/guests`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: packageRoot }),
+      });
+      expect(response.status, JSON.stringify((await response.json()).error)).toBe(201);
+    };
+    let legacyAccess = false;
+    let legacyCatalog = false;
+    const hub = await startHub(null, { respond: async ({ path }) => {
+      if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', worktrees: [] }] } };
+      if (path === '/api/openchamber/sessions') return { body: { sessionId: 'ses_started', directory: '/shop', promptDispatched: false } };
+      if (path.endsWith('/links')) return { body: {} };
+      const ignoresView = (legacyAccess && path === MACHINE_ACCESS) || (legacyCatalog && path === MACHINE_CATALOG);
+      const response = await fetch(origin + (ignoresView ? '/api/guests' : path));
+      return { status: response.status, body: { raw: Buffer.from(await response.arrayBuffer()) } };
+    } });
+    const list = async () => {
+      const response = await fetch(`${origin}/api/guests`);
+      const raw = await response.text();
+      return { bytes: Buffer.byteLength(raw), rows: JSON.parse(raw).guests };
+    };
+    const seeAllGuests = async (ids) => {
+      const local = await list();
+      expect(local.bytes).toBeGreaterThan(MACHINE_GUEST_CATALOG_BYTES_MAX);
+      legacyCatalog = true;
+      expect((await hub.ask(ROUTE)).status).toBe(502);
+      legacyCatalog = false;
+      const remote = await hub.ask(ROUTE);
+      expect(remote.status).toBe(200);
+      const catalog = await remote.json();
+      expect(catalog.guests.map(({ id }) => id)).toEqual(ids);
+      expect(catalog.omittedIconPacks.length).toBeGreaterThan(0);
+      for (const row of local.rows) {
+        const listed = catalog.guests.find(({ id }) => id === row.id);
+        const omitted = catalog.omittedIconPacks.filter(({ guestId }) => guestId === row.id).map(({ packId }) => packId);
+        expect(listed.iconPacks ?? []).toEqual((row.iconPacks ?? []).filter(({ id }) => !omitted.includes(id)));
+      }
+      return catalog;
+    };
+
+    await install('plain');
+    const update = (setting, body) => fetch(`${origin}/api/guests/plain/${setting}`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect((await update('capabilities', { granted: ['sessions'] })).status).toBe(200);
+    const { storageId } = (await list()).rows[0];
+    const allowChat = (storageId) => hub.ask(`${ROUTE}/plain/chat-permission`, { allowed: true, storageId }, 'PUT');
+    const start = () => hub.ask(`${ROUTE}/plain/start-session`, {
+      directory: '/shop', message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-1',
+        payload: { providerId: 'plain', id: 'T1', title: 'Ticket', url: 'https://example.org/T1' },
+      },
+    });
+    await allowChat(storageId);
+    legacyAccess = true;
+    expect(await (await start()).json()).toMatchObject({ sessionId: 'ses_started' });
+    await install('largest', 8);
+    await install('small', 1);
+    const one = await seeAllGuests(['plain', 'largest', 'small']);
+    expect(one.guests[2].iconPacks).toHaveLength(1);
+    expect(one.omittedIconPacks.every(({ guestId }) => guestId === 'largest')).toBe(true);
+    const image = await hub.ask(`${ROUTE}/largest/file`, { path: `${directory}/cat.png` });
+    expect(image.status).toBe(200);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    expect(await (await start()).json()).toMatchObject({ error: 'node_answer_too_large' });
+    legacyAccess = false;
+    expect(await (await start()).json()).toMatchObject({ sessionId: 'ses_started' });
+    expect((await fetch(`${origin}/api/guests/largest`, { method: 'DELETE' })).status).toBe(204);
+    await install('first', 4);
+    expect((await list()).bytes).toBeLessThan(MACHINE_GUEST_CATALOG_BYTES_MAX);
+    expect((await (await hub.ask(ROUTE)).json()).omittedIconPacks).toBeUndefined();
+    await install('second', 4);
+    await seeAllGuests(['plain', 'small', 'first', 'second']);
+    const access = await fetch(origin + MACHINE_ACCESS);
+    const accessBody = await access.text();
+    expect(Buffer.byteLength(accessBody)).toBeLessThan(2 * 1024 * 1024);
+    expect(JSON.parse(accessBody).guests[0]).toEqual({
+      id: 'plain', enabled: true, storageId, capabilities: { requested: ['sessions'], granted: ['sessions'] },
+    });
+    await allowChat('different-installation');
+    expect(await (await start()).json()).toMatchObject({ error: 'UNSUPPORTED' });
+    await allowChat(storageId);
+    expect((await update('enabled', { enabled: false })).status).toBe(200);
+    expect(await (await start()).json()).toMatchObject({ error: 'NOT_GRANTED' });
+    expect((await update('enabled', { enabled: true })).status).toBe(200);
+    expect((await update('capabilities', { granted: [] })).status).toBe(200);
+    expect(await (await start()).json()).toMatchObject({ error: 'NOT_GRANTED' });
   });
 
   it('lists the blocks an extension adds to chats, and one it cannot read costs only the blocks', async () => {

@@ -29,6 +29,8 @@ let served: ReturnType<typeof row>[] = [];
 let reads = 0;
 let status = 200;
 const files: string[] = [];
+const localPngReads: string[] = [];
+let lastLocalPngVersion: string | null = null;
 const dom = new Window({ url: 'http://machine.test' });
 for (const [name, value] of Object.entries({
   window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
@@ -37,9 +39,17 @@ for (const [name, value] of Object.entries({
 })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  const { pathname } = new URL(address, 'http://machine.test');
+  const { pathname, searchParams } = new URL(address, 'http://machine.test');
+  if (pathname.startsWith('/api/guests/tasks/art/') && pathname.endsWith('.png')) {
+    localPngReads.push(pathname);
+    lastLocalPngVersion = searchParams.get('v');
+    return new Response('fixture image', { headers: { 'content-type': 'image/png' } });
+  }
   if (pathname === `/api/openchamber/nodes/${NODE}/guests/tasks/file`) {
     files.push(String(init?.body));
+    if (String(init?.body) === JSON.stringify({ path: 'art/there.png' })) {
+      return new Response('fixture image', { headers: { 'x-openchamber-file-type': 'image/png' } });
+    }
     return new Response('<svg/>', { headers: { 'x-openchamber-file-type': 'image/svg+xml' } });
   }
   if (pathname !== `/api/openchamber/nodes/${NODE}/guests`) return new Promise<Response>(() => undefined);
@@ -62,13 +72,16 @@ const { guestPanelInstallationKey, useGuestItemStore } = await import('./item-st
 const { openDetachedGuestSurface } = await import('./open-surface');
 const { contextWindowRuntimeKey } = await import('@/lib/contextWindow/runtime');
 const { useContextWindowStore } = await import('@/lib/contextWindow/store');
-const { getRuntimeKey } = await import('@/lib/runtime-switch');
+const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { parseGuestCatalogJson } = await import('./parse');
 const { useGuestsStore } = await import('./store');
 const { useOpenTrackerItem } = await import('@/components/sourceBoard/openTrackerItem');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { runGuestLink } = await import('@/components/chat/markdown/guestLinkClick');
 const { ProviderLogo } = await import('@/components/ui/ProviderLogo');
+const { useLeadIconPacks } = await import('./lead-icon-packs');
+const { LeadAvatarIcon } = await import('@/components/session/LeadAvatarIcon');
+const { getBackgroundNetworkState, runBackgroundNetworkTask } = await import('@/lib/background-network');
 
 const markMachine = (reach: string) => applyNodeMarks(parseNodeMarks([{ id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach, projects: [] }]));
 
@@ -186,4 +199,189 @@ test('a chat reads links, tool cards and logos from the extensions of its own co
   await until(() => guestInWindow(machine)?.enabled === false);
   expect(seen).toEqual({ here, there: { links: [], tool: null, icon: undefined }, outside: here });
   await act(async () => root.unmount());
+});
+
+test('a Lead uses the catalog and PNG proxy of its own machine', async () => {
+  const iconPacks = (color: string) => [{
+    id: 'icons', name: color, icons: { cat: `art/${color}.png` }, leadAppearance: { randomColor: true },
+  }];
+  const parseLocal = parseGuestCatalogJson(JSON.stringify({
+    guests: [{ ...row('tasks', true), iconPacks: iconPacks('here') }],
+  }));
+  useGuestsStore.setState({ guests: parseLocal?.guests ?? [], failure: null });
+  const machineEntry = { ...row('tasks', true), iconPacks: iconPacks('there') };
+  served = [machineEntry];
+  files.length = 0;
+  const directory = `/nodes/${NODE}/home/shop/app`;
+  const names = new Map<string, string[]>();
+  const loads: Array<Promise<Response>> = [];
+  function Lead({ directory }: { directory: string }) {
+    const packs = useLeadIconPacks(directory);
+    names.set(directory, [...packs.values()].map(({ name }) => name));
+    const asset = packs.get('tasks:icons')?.icons.get('tasks:icons:cat');
+    const source = asset?.kind === 'png' && typeof asset.src === 'object' ? asset.src : null;
+    React.useEffect(() => {
+      if (source && directory.startsWith('/nodes/')) loads.push(source.load(new AbortController().signal));
+    }, [directory, source]);
+    return null;
+  }
+  await act(async () => markMachine('online'));
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<><Lead directory="/local" /><Lead directory={directory} /></>));
+  expect(names.get('/local')).toEqual(['OpenChamber', 'here']);
+  expect(names.get(directory)).toEqual(['OpenChamber', 'there']);
+  expect(await (await loads[0]).text()).toBe('fixture image');
+  expect(files).toContain(JSON.stringify({ path: 'art/there.png' }));
+  expect(files).not.toContain(JSON.stringify({ path: 'art/here.png' }));
+
+  const change = () => act(async () => EventSourceFixture.instances.at(-1)?.emit('openchamber:node-guests-changed', { nodeId: NODE }));
+  status = 502;
+  await change();
+  expect(names.get(directory)).toEqual(['OpenChamber']);
+  expect(names.get('/local')).toEqual(['OpenChamber', 'here']);
+  status = 200;
+  await change();
+  expect(names.get(directory)).toEqual(['OpenChamber', 'there']);
+  await act(async () => root.unmount());
+});
+
+const setLeadCandidates = (icons: string[]) => {
+  const catalog = parseGuestCatalogJson(JSON.stringify({ guests: [{
+    ...row('tasks', true),
+    iconPacks: [{ id: 'queue', name: 'Queue', icons: { keep: 'art/keep.png', gone: 'art/gone.png' }, leadAppearance: { randomColor: false, icons } }],
+  }] }));
+  useGuestsStore.setState({ guests: catalog?.guests ?? [], failure: null });
+};
+
+const leadGlyph = (sessionId: string, icon: string) => (
+  <LeadAvatarIcon key={sessionId} sessionId={sessionId} avatar={{ directory: '/local', at: 1, icon: `tasks:queue:${icon}`, color: '#0e8294' }} />
+);
+
+test('closing or leaving a Lead glyph withdraws only the unshared queued PNG requests', async () => {
+  localPngReads.length = 0;
+  const existingReads = getBackgroundNetworkState().waiting;
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const blocked = [runBackgroundNetworkTask(() => gate), runBackgroundNetworkTask(() => gate)];
+  const element = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(element);
+  const revoked = spyOn(URL, 'revokeObjectURL');
+  let url: string | null | undefined;
+  try {
+    await act(async () => {
+      setLeadCandidates(['keep', 'gone']);
+      root.render(<>{leadGlyph('keep-one', 'keep')}{leadGlyph('keep-two', 'keep')}{leadGlyph('gone', 'gone')}</>);
+    });
+    expect(getBackgroundNetworkState().waiting).toBe(existingReads + 2);
+    await act(async () => root.render(<>{leadGlyph('keep-two', 'keep')}</>));
+    const waitingAfterClose = getBackgroundNetworkState().waiting;
+    await act(async () => { release(); await Promise.all(blocked); });
+    expect(localPngReads).toEqual(['/api/guests/tasks/art/keep.png']);
+    expect(waitingAfterClose).toBe(existingReads + 1);
+    url = element.querySelector('img')?.getAttribute('src');
+    expect(url?.startsWith('blob:')).toBe(true);
+    expect(revoked).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await act(async () => root.unmount());
+    const released = revoked.mock.calls;
+    revoked.mockRestore();
+    if (url) expect(released.some(([value]) => value === url)).toBe(true);
+  }
+});
+
+test('a saved non-candidate uses the built-in mark until the pack offers it again', async () => {
+  const element = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(element);
+  await act(async () => {
+    setLeadCandidates(['keep']);
+    root.render(leadGlyph('old', 'gone'));
+  });
+  const absent = element.querySelector('use')?.getAttribute('href');
+  await act(async () => setLeadCandidates(['keep', 'gone']));
+  const present = !!element.querySelector('img[src^="blob:"]');
+  await act(async () => root.unmount());
+  expect(absent?.startsWith('#oc-lead-bot-')).toBe(true);
+  expect(present).toBe(true);
+});
+
+test('the VS Code bootstrap uses the built-in avatar even with an installed pack in the catalog', async () => {
+  const element = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(element);
+  const reads = localPngReads.length;
+  Object.defineProperty(window, '__VSCODE_CONFIG__', { configurable: true, value: { viewMode: 'sidebar' } });
+  try {
+    await act(async () => {
+      setLeadCandidates(['keep']);
+      root.render(leadGlyph('vscode', 'keep'));
+    });
+    expect(element.querySelector('use')?.getAttribute('href')?.startsWith('#oc-lead-bot-')).toBe(true);
+    expect(localPngReads.length).toBe(reads);
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(window, '__VSCODE_CONFIG__');
+  }
+});
+
+test('catalog changes reload a mounted Lead image only when its asset identity changes', async () => {
+  localPngReads.length = 0;
+  const element = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(element);
+  const revoked = spyOn(URL, 'revokeObjectURL');
+  const runtimeKey = getRuntimeKey();
+  const apiBaseUrl = getRuntimeApiBaseUrl();
+  const imageUrl = () => element.querySelector('img')?.getAttribute('src');
+  const keep = '/api/guests/tasks/art/keep.png';
+  const moved = '/api/guests/tasks/art/moved.png';
+  let mountedUrl: string | null | undefined;
+  try {
+    await act(async () => {
+      setLeadCandidates(['keep']);
+      root.render(leadGlyph('catalog', 'keep'));
+    });
+    const guest = useGuestsStore.getState().guests[0];
+    const pack = guest?.iconPacks?.[0];
+    if (!guest || !pack) throw new Error('Lead image fixture missing from catalog');
+    const unrelated = { ...guest, id: 'unrelated', iconPacks: undefined, enabled: true };
+    const first = imageUrl();
+    expect(first?.startsWith('blob:')).toBe(true);
+    expect(localPngReads).toEqual([keep]);
+    expect(lastLocalPngVersion).toBe('.0');
+
+    for (const enabled of [true, false]) {
+      await act(async () => useGuestsStore.setState({ guests: [{ ...guest }, { ...unrelated, enabled }] }));
+      expect(localPngReads).toEqual([keep]);
+      expect(imageUrl()).toBe(first);
+      expect(revoked).not.toHaveBeenCalled();
+    }
+
+    const updated = { ...guest, version: '2.0.0' };
+    await act(async () => useGuestsStore.setState({ guests: [updated] }));
+    const second = imageUrl();
+    expect(second?.startsWith('blob:')).toBe(true);
+    expect(second).not.toBe(first);
+    expect(localPngReads).toEqual([keep, keep]);
+    expect(lastLocalPngVersion).toBe('2.0.0.0');
+
+    await act(async () => useGuestsStore.setState({
+      guests: [{ ...updated, iconPacks: [{ ...pack, icons: { ...pack.icons, keep: 'art/moved.png' } }] }],
+    }));
+    const third = imageUrl();
+    expect(third).not.toBe(second);
+    expect(localPngReads).toEqual([keep, keep, moved]);
+
+    await act(async () => switchRuntimeEndpoint({ apiBaseUrl, runtimeKey: 'lead-icon-test-instance' }));
+    mountedUrl = imageUrl();
+    expect(mountedUrl?.startsWith('blob:')).toBe(true);
+    expect(mountedUrl).not.toBe(third);
+    expect(localPngReads).toEqual([keep, keep, moved, moved]);
+    const previousUrls = [first, second, third];
+    expect(revoked.mock.calls.flat().filter(url => previousUrls.includes(url))).toEqual(previousUrls);
+  } finally {
+    await act(async () => root.unmount());
+    const released = revoked.mock.calls.flat();
+    revoked.mockRestore();
+    switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
+    if (mountedUrl) expect(released.filter(url => url === mountedUrl)).toEqual([mountedUrl]);
+  }
 });

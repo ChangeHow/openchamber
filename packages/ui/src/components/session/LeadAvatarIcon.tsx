@@ -1,7 +1,11 @@
 import React from 'react';
+import { parseGuestIconRef } from '@openchamber/sdk';
 import { Icon } from '@/components/icon/Icon';
-import { leadColorValue, type LeadAvatar } from '@/lib/leadAvatar';
-import { openChamberLeadIconPack, type LeadIconAsset } from '@/lib/leadIconPack';
+import { useLeadIconPacks } from '@/lib/guests/lead-icon-packs';
+import { derivedLeadAvatar, isLeadBotKey, leadColorValue } from '@/lib/leadAvatar';
+import { leadIconCandidate, openChamberLeadIconPack, type LeadIconAsset, type LeadImageSource } from '@/lib/leadIconPack';
+import { useRuntimeObjectUrl } from '@/lib/runtimeObjectUrl';
+import type { SessionLeadAvatar } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { useShownLeadAvatar } from '@/sync/lead-avatar-picks';
 
@@ -9,12 +13,26 @@ type GlyphProps = Pick<React.HTMLAttributes<HTMLElement>, 'aria-hidden' | 'aria-
   asset: LeadIconAsset;
   color?: string;
   tintImage?: boolean;
+  fallback?: React.ReactNode;
 };
 
-export function LeadIconGlyph({ asset, color, tintImage, ...props }: GlyphProps): React.ReactNode {
+export function LeadIconGlyph({ asset, color, tintImage, fallback, ...props }: GlyphProps): React.ReactNode {
   if (asset.kind === 'sprite') {
     return <Icon name={asset.name} style={color ? { color } : undefined} {...props} />;
   }
+  return <LeadPngGlyph src={asset.src} details={tintImage ? asset.detailsSrc : undefined} color={color} tintImage={tintImage} fallback={fallback} {...props} />;
+}
+
+const useLeadImageUrl = (source: LeadImageSource | undefined) => {
+  const remote = typeof source === 'object' ? source : null;
+  const result = useRuntimeObjectUrl(remote?.path ?? null, remote?.query ?? '', remote?.load, true);
+  return typeof source === 'string' ? source : result.url;
+};
+
+function LeadPngGlyph({ src, details, color, tintImage, fallback, ...props }: Omit<GlyphProps, 'asset'> & { src: LeadImageSource; details?: LeadImageSource }) {
+  const image = useLeadImageUrl(src);
+  const detail = useLeadImageUrl(details);
+  if (!image) return fallback ?? null;
   if (tintImage) {
     return (
       <span
@@ -25,16 +43,16 @@ export function LeadIconGlyph({ asset, color, tintImage, ...props }: GlyphProps)
       >
         <span
           className="absolute inset-0 bg-current"
-          style={{ mask: `url(${JSON.stringify(asset.src)}) center / contain no-repeat` }}
+          style={{ mask: `url(${JSON.stringify(image)}) center / contain no-repeat` }}
         />
-        {asset.detailsSrc ? <img alt="" src={asset.detailsSrc} className="absolute inset-0 size-full object-contain" /> : null}
+        {detail ? <img alt="" src={detail} className="absolute inset-0 size-full object-contain" /> : null}
       </span>
     );
   }
   return (
     <img
       alt=""
-      src={asset.src}
+      src={image}
       aria-hidden="true"
       {...props}
       className={cn('object-contain', props.className)}
@@ -42,17 +60,45 @@ export function LeadIconGlyph({ asset, color, tintImage, ...props }: GlyphProps)
   );
 }
 
-type LeadAvatarIconProps = Omit<GlyphProps, 'asset' | 'color' | 'tintImage'> & { sessionId: string; avatar: LeadAvatar };
+type LeadAvatarIconProps = Omit<GlyphProps, 'asset' | 'color' | 'tintImage' | 'fallback'> & { sessionId: string; avatar: SessionLeadAvatar };
+
+function ExtensionLeadAvatarIcon({ directory, icon, packId, fallback, ...props }: Omit<GlyphProps, 'asset' | 'tintImage'> & {
+  directory: string;
+  icon: string;
+  packId: string;
+}) {
+  const pack = useLeadIconPacks(directory).get(packId);
+  const asset = leadIconCandidate(pack, icon);
+  return asset && pack ? <LeadIconGlyph
+    {...props}
+    asset={asset}
+    color={pack.randomColor ? props.color : undefined}
+    tintImage={pack.randomColor}
+    fallback={fallback}
+  /> : fallback;
+}
 
 export function LeadAvatarIcon({ sessionId, avatar: stored, className, ...rest }: LeadAvatarIconProps): React.ReactNode {
-  const avatar = useShownLeadAvatar(sessionId, stored);
-  const asset = openChamberLeadIconPack.icons.get(avatar.icon);
-  return asset ? (
+  const avatar = useShownLeadAvatar(sessionId, stored, stored.at, stored.directory);
+  const builtin = isLeadBotKey(avatar.icon) ? openChamberLeadIconPack.icons.get(avatar.icon) : undefined;
+  const fallbackAsset = builtin ?? openChamberLeadIconPack.icons.get(derivedLeadAvatar(stored.at).icon);
+  const color = avatar.color ? leadColorValue(avatar.color) : undefined;
+  const fallback = fallbackAsset ? (
     <LeadIconGlyph
-      asset={asset}
-      className={cn(className, !avatar.color && 'text-muted-foreground')}
-      color={avatar.color ? leadColorValue(avatar.color) : undefined}
+      asset={fallbackAsset}
+      className={cn(className, !color && 'text-muted-foreground')}
+      color={color}
       {...rest}
     />
   ) : null;
+  const ref = builtin ? null : parseGuestIconRef(avatar.icon);
+  return ref ? <ExtensionLeadAvatarIcon
+    {...rest}
+    directory={stored.directory}
+    icon={avatar.icon}
+    packId={`${ref.extensionId}:${ref.packId}`}
+    className={cn(className, !color && 'text-muted-foreground')}
+    color={color}
+    fallback={fallback}
+  /> : fallback;
 }

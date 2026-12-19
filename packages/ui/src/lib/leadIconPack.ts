@@ -1,16 +1,17 @@
+import type { GuestIconPack } from '@openchamber/sdk';
 import openChamberManifest from '@openchamber-icons/openchamber/manifest.json';
 import type { IconName } from '@/components/icon/icons';
 import { iconSpriteData } from '@/components/icon/sprite';
 
-type LeadIconManifest<Key extends string> = {
-  id: string;
-  name: string;
+type LeadIconManifest<Key extends string> = Omit<GuestIconPack, 'icons' | 'details' | 'leadAppearance'> & {
   icons: Record<Key, string>;
   details?: Partial<Record<NoInfer<Key>, string>>;
-  leadAppearance: { randomColor: boolean; icons?: readonly NoInfer<Key>[] };
+  leadAppearance: Omit<GuestIconPack['leadAppearance'], 'icons'> & { icons?: readonly NoInfer<Key>[] };
 };
 
-export type LeadIconAsset = { kind: 'sprite'; name: IconName } | { kind: 'png'; src: string; detailsSrc?: string };
+export type LeadImageSource = string | { path: string; query: string; load: (signal: AbortSignal) => Promise<Response> };
+
+export type LeadIconAsset = { kind: 'sprite'; name: IconName } | { kind: 'png'; src: LeadImageSource; detailsSrc?: LeadImageSource };
 
 export type LeadIconPack<Key extends string = string> = {
   id: string;
@@ -26,27 +27,23 @@ const relativePng = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/i;
 
 export function loadLeadIconPack<Key extends string>(
   manifest: LeadIconManifest<Key>,
-  imageUrls: Readonly<Record<string, string>> = {},
+  resolveImage?: (path: string) => LeadImageSource | undefined,
 ): LeadIconPack<Key> {
+  const imageAt = (path: string) => relativePng.test(path) ? resolveImage?.(path) : undefined;
   const icons = new Map<Key, LeadIconAsset>();
   for (const key in manifest.icons) {
     if (!Object.hasOwn(manifest.icons, key)) continue;
     const resource = manifest.icons[key];
-    if (isSpriteIcon(resource)) {
+    if (!resolveImage && isSpriteIcon(resource)) {
       icons.set(key, { kind: 'sprite', name: resource });
-    } else if (relativePng.test(resource) && Object.hasOwn(imageUrls, resource) && imageUrls[resource]) {
-      const detail = manifest.details?.[key];
-      if (detail !== undefined && (!relativePng.test(detail) || !Object.hasOwn(imageUrls, detail) || !imageUrls[detail])) {
-        throw new Error(`Missing detail resource for ${manifest.id}/${key}: ${detail}`);
-      }
-      icons.set(key, {
-        kind: 'png',
-        src: imageUrls[resource],
-        detailsSrc: detail === undefined ? undefined : imageUrls[detail],
-      });
-    } else {
-      throw new Error(`Missing resource for ${manifest.id}/${key}: ${resource}`);
+      continue;
     }
+    const src = imageAt(resource);
+    if (!src) throw new Error(`Missing resource for ${manifest.id}/${key}: ${resource}`);
+    const detail = manifest.details?.[key];
+    const detailsSrc = detail === undefined ? undefined : imageAt(detail);
+    if (detail !== undefined && !detailsSrc) throw new Error(`Missing detail resource for ${manifest.id}/${key}: ${detail}`);
+    icons.set(key, { kind: 'png', src, detailsSrc });
   }
   const candidates = [...new Set(manifest.leadAppearance.icons ?? icons.keys())];
   if (candidates.some((key) => !icons.has(key))) {
@@ -56,3 +53,7 @@ export function loadLeadIconPack<Key extends string>(
 }
 
 export const openChamberLeadIconPack = loadLeadIconPack(openChamberManifest);
+
+export const leadIconCandidate = (pack: LeadIconPack | undefined, key: string): LeadIconAsset | undefined => (
+  pack?.candidates.includes(key) ? pack.icons.get(key) : undefined
+);

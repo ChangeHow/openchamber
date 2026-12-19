@@ -92,6 +92,27 @@ export type GuestCommandContribution = {
 
 export const GUEST_PROVIDER_LOGOS_MAX = 256;
 export const GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
+export const GUEST_ICON_PACKS_MAX = 8;
+export const GUEST_ICON_PACK_ICONS_MAX = 2048;
+export const GUEST_ICON_PACK_MANIFEST_BYTES_MAX = 524_288;
+export const GUEST_ICON_PACK_IMAGE_BYTES_MAX = 1_048_576;
+export const ICON_PACK_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export type GuestIconPack = {
+  id: string;
+  name: string;
+  icons: Record<string, string>;
+  details?: Record<string, string> | undefined;
+  leadAppearance: { randomColor: boolean; icons?: string[] | undefined };
+};
+
+export const parseGuestIconRef = (value: string): { extensionId: string; packId: string; iconId: string } | null => {
+  const [extensionId, packId, iconId, extra] = value.split(':', 4);
+  if (!extensionId || !packId || !iconId || extra !== undefined) return null;
+  return PANEL_ID.test(extensionId) && ICON_PACK_KEY.test(packId) && ICON_PACK_KEY.test(iconId)
+    ? { extensionId, packId, iconId }
+    : null;
+};
 
 export const GUEST_TOOLS_MAX = 16;
 export const GUEST_TOOL_MATCH_MAX = 128;
@@ -577,6 +598,7 @@ export type OpenChamberContributes = {
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
   providerLogos?: Record<string, string>;
+  iconPacks?: string[];
   fileEditors?: FileEditorContribution[];
   sourceControl?: SourceControlContribution;
   sessionEvents?: SessionEventsContribution;

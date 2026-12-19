@@ -6,7 +6,7 @@ import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark, useNodesStore } from '@/lib/locations/nodes-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import type { ContextSurfaceDescriptor } from '@/lib/surfaces/registry';
 import { machinePluginMode, machinePluginOf, pluginIdFromMode, pluginModeFromId, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 
@@ -47,11 +47,11 @@ export const machineIconSrc = (guest: MachineGuest, name: string): string | unde
 const isSamePackage = (a: InstalledGuest, b: InstalledGuest | undefined): boolean => a.id === b?.id && a.version === b.version && a.revision === b.revision;
 
 const loadIcons = async (nodeId: string, guest: InstalledGuest, names: readonly string[]): Promise<void> => {
-  const runtimeKey = getRuntimeKey();
+  const isCurrent = captureRuntimeInstance();
   const read = await Promise.all(names.map(async (name) => ({ name, src: await loadMachineGuestIcon(nodeId, guest.id, name).catch(() => undefined) })));
   const icons = Object.fromEntries(read.flatMap(({ name, src }) => (src ? [[name, src]] : [])));
   const list = useMachineGuestsStore.getState().byNode.get(nodeId);
-  if (getRuntimeKey() !== runtimeKey || !list?.readable) return;
+  if (!isCurrent() || !list?.readable) return;
   listMachineGuests(nodeId, currentGuests(list).map((entry) => (isSamePackage(entry, guest) ? { ...entry, icons: { ...entry.icons, ...icons } } : entry)));
 };
 
@@ -90,9 +90,9 @@ const readMachineGuests = async (nodeId: string): Promise<void> => {
   reading.set(nodeId, read);
   while (read.again) {
     read.again = false;
-    const runtimeKey = getRuntimeKey();
+    const isCurrent = captureRuntimeInstance();
     const guests = await fetchMachineGuests(nodeId).catch(() => null);
-    if (getRuntimeKey() !== runtimeKey) continue;
+    if (!isCurrent()) continue;
     if (!guests) {
       listMachineGuests(nodeId, null);
       continue;
@@ -127,6 +127,14 @@ const watchMachineGuests = (nodeId: string): (() => void) => {
 export const useMachineGuestsWatch = (nodeId: string | null): void => {
   const online = useNodesStore((state) => nodeId !== null && state.nodes.get(nodeId)?.reach === 'online');
   React.useEffect(() => (nodeId && online && !isVSCodeRuntime() ? watchMachineGuests(nodeId) : undefined), [nodeId, online]);
+};
+
+export const useReachableGuestCatalog = (nodeId: string | null, enabled: boolean): readonly InstalledGuest[] => {
+  useMachineGuestsWatch(enabled ? nodeId : null);
+  const online = useNodesStore((state) => nodeId !== null && state.nodes.get(nodeId)?.reach === 'online');
+  const local = useGuestsStore((state) => enabled && nodeId === null && !state.failure ? state.guests : NO_GUESTS);
+  const remote = useMachineGuestsStore((state) => enabled && nodeId && online ? currentGuests(state.byNode.get(nodeId)) : NO_GUESTS);
+  return nodeId === null ? local : remote;
 };
 
 export const useMachineGuestsSync = (): void => {
