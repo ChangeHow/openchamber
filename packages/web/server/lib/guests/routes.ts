@@ -19,9 +19,11 @@ import {
   GUEST_FILE_CONTENT_MAX,
   GUEST_FILE_PATH_MAX,
   guestFramePolicy,
+  guestToolLinkSettingIds,
   isGuestRequestPath,
   requestedGuestCapabilities,
   resolveIntegrationAuth,
+  resolveOpenCodePluginEntry,
 } from '@openchamber/sdk';
 
 import {
@@ -33,12 +35,11 @@ import {
   lastLoadedGuestAt,
   listInstalledGuests,
   noteGuestPackageChanged,
+  resolveGuestServedFile,
   toPublicGuest,
 } from './catalog.js';
 import { readInstallFolders, readUploadFolders, registerGuestAvailabilityRoutes } from './availability-routes.js';
-import { registerGuestCatalogRoute } from './catalog-routes.js';
 import { guestMarks, mayGuestShowMarks } from './marks.js';
-import { resolveGuestServedFile } from './package-assets.js';
 import { createGuestPackageWatch } from './package-watch.js';
 import { runGuestFileOperation } from './files.js';
 import { createGuestFrameGrants } from './frame-grants.js';
@@ -46,11 +47,13 @@ import { registerGuestWorkflowReads } from './workflow-reads.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
+import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { guestPluginOptionsPersistPath } from './opencode-plugin-options.js';
 import { registerGuestOpenCodePluginRoutes } from './opencode-plugin-routes.js';
 import type { PluginSecretVault } from './plugin-secret-vault.js';
 import { themedLogoSvg } from '../appearance/provider-logo-routes.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
+import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
 import { registerGuestServiceTransferRoute, sendServiceRequestFailure, withRequesterLocale } from './service-transfer-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
@@ -58,7 +61,7 @@ import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore } from './persist.js';
 import { sameCredentialTarget } from './grant-scope.js';
 import { capabilityGrantSchema, recordGuestCapabilityGrants } from './capability-approval.js';
-import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth } from './auth-store.js';
+import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth, readGuestAuthStore } from './auth-store.js';
 import {
   disconnectHostGuest,
   startHostGuestAuthorization,
@@ -323,13 +326,7 @@ export const registerGuestRoutes = (app: Application, {
     const root = await fs.realpath(storedPath).catch(() => storedPath);
     const previous = lastLoadedGuestAt(root);
     const inspected = await inspectGuestPackage(root, { skipEngineCheck: true });
-    if (!inspected.ok) {
-      if (previous?.iconPacks) {
-        noteGuestPackageChanged(persistPath, previous.id);
-        announce();
-      }
-      return;
-    }
+    if (!inspected.ok) return;
     const { id } = inspected.guest;
     if (previous && previous.id !== id) {
       await stopGuestService(previous.id);
@@ -403,7 +400,50 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
-  registerGuestCatalogRoute(app, { persistPath, authPath, opencodePlugins });
+  const describeOpenCodePlugins = async (guests: InstalledGuest[]) => {
+    const delivery = opencodePlugins.delivery();
+    const withPlugin = guests.filter((guest): guest is InstalledGuest & { opencodePlugin: NonNullable<InstalledGuest['opencodePlugin']> } => !!guest.opencodePlugin);
+    if (withPlugin.length === 0) return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    let globalEntries;
+    try {
+      globalEntries = opencodePlugins.readGlobalEntries();
+    } catch (error) {
+      console.warn('Could not read the global OpenCode config for the extension list:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
+      return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    }
+    const { path: globalConfigPath, targets } = globalEntries;
+    const inGlobalConfig = [];
+    for (const guest of withPlugin) {
+      const entry = resolveOpenCodePluginEntry(guest.opencodePlugin);
+      const directory = entry ? await resolveOpenCodePluginFolder(fs, guest.packageRoot, entry) : null;
+      if (directory && targets.includes(directory)) inGlobalConfig.push(guest.id);
+    }
+    return { delivery, globalConfigPath, inGlobalConfig };
+  };
+
+  const storedLinkSettings = async (guests: InstalledGuest[]) => {
+    if (!guests.some((guest) => guestToolLinkSettingIds(guest.tools).length > 0)) return {};
+    try {
+      return (await readGuestAuthStore(authPath)).guests;
+    } catch (error) {
+      console.warn('Failed to read extension settings for card links:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
+      return {};
+    }
+  };
+
+  app.get('/api/guests', async (_req, res) => {
+    try {
+      const guests = await listInstalledGuests({ persistPath });
+      const stored = await storedLinkSettings(guests);
+      res.json({
+        guests: guests.map((guest) => toPublicGuest(withGuestUpdate(guest, persistPath), toolLinkSettingsOf(stored[guest.id], guest))),
+        opencodePlugins: await describeOpenCodePlugins(guests),
+      });
+    } catch (error) {
+      console.error('Failed to list guests:', error);
+      res.status(500).json({ error: 'Failed to list guests' });
+    }
+  });
 
   registerGuestOpenCodePluginRoutes(app, {
     pluginOptionsPath,

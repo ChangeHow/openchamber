@@ -172,8 +172,8 @@ export const loadMachineGuestLogo = (nodeId: string, guestId: string, path: stri
   loadFile(nodeId, guestId, { path, logo })
 );
 
-export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: string, signal: AbortSignal): Promise<Response> => (
-  loadFile(nodeId, guestId, { path }, signal)
+export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: string): Promise<Response> => (
+  loadFile(nodeId, guestId, { path })
 );
 
 type MachineCall =

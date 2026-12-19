@@ -39,27 +39,16 @@ const pump = () => {
   }
 }
 
-async function run<T>(lane: NetworkLane, task: () => Promise<T>, priority: "normal" | "active-session", signal?: AbortSignal): Promise<T | undefined> {
-  if (signal?.aborted) return undefined
+async function run<T>(lane: NetworkLane, task: () => Promise<T>, priority: "normal" | "active-session"): Promise<T | undefined> {
   const isCurrent = captureRuntimeInstance()
   const admitted = await new Promise<boolean>((resolve) => {
-    const waiters = priority === "active-session" ? lane.activeSessionWaiters : lane.waiters
-    const finish = (granted: boolean) => {
-      signal?.removeEventListener("abort", cancel)
-      resolve(granted)
-    }
-    const cancel = () => {
-      const index = waiters.indexOf(finish)
-      if (index !== -1) waiters.splice(index, 1)
-      finish(false)
-    }
-    waiters.push(finish)
-    signal?.addEventListener("abort", cancel, { once: true })
+    if (priority === "active-session") lane.activeSessionWaiters.push(resolve)
+    else lane.waiters.push(resolve)
     pump()
   })
   if (!admitted) return undefined
   try {
-    if (!isCurrent() || signal?.aborted) return undefined
+    if (!isCurrent()) return undefined
     const result = await task()
     return isCurrent() ? result : undefined
   } finally {
@@ -68,7 +57,7 @@ async function run<T>(lane: NetworkLane, task: () => Promise<T>, priority: "norm
   }
 }
 
-export const runBackgroundNetworkTask = <T>(task: () => Promise<T>, priority: "normal" | "active-session" = "normal", signal?: AbortSignal) => run(background, task, priority, signal)
+export const runBackgroundNetworkTask = <T>(task: () => Promise<T>, priority: "normal" | "active-session" = "normal") => run(background, task, priority)
 export const runSessionListNetworkTask = <T>(task: () => Promise<T>) => run(sessionLists, task, "normal")
 
 const snapshot = (lane: NetworkLane) => ({ active: lane.active, waiting: lane.waiters.length + lane.activeSessionWaiters.length, limit: LANE_LIMIT })

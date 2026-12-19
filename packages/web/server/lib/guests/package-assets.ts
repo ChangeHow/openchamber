@@ -72,29 +72,17 @@ export const readGuestIconPackManifest = async (packageRoot: string, manifestPat
   const resolved = await resolveGuestAssetPath(packageRoot, manifestPath).catch(() => null);
   if (!resolved) return null;
   try {
-    const file = await fs.open(resolved);
-    try {
-      const { size } = await file.stat();
-      if (size === 0 || size > GUEST_ICON_PACK_MANIFEST_BYTES_MAX) return null;
-      const bytes = Buffer.alloc(size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
-        if (bytesRead === 0) break;
-        length += bytesRead;
-      }
-      if (length !== size) return null;
-      const parsed = guestIconPackSchema.safeParse(JSON.parse(bytes.toString('utf8', 0, length)));
-      if (!parsed.success) return null;
-      const pack = parsed.data;
-      const folder = path.posix.dirname(manifestPath);
-      const fromPackageRoot = (images: Record<string, string>) => Object.fromEntries(
-        Object.entries(images).map(([key, image]) => [key, path.posix.join(folder, image)]),
-      );
-      return { ...pack, icons: fromPackageRoot(pack.icons), ...(pack.details && { details: fromPackageRoot(pack.details) }) };
-    } finally {
-      await file.close();
-    }
+    const { size } = await fs.stat(resolved);
+    if (size === 0 || size > GUEST_ICON_PACK_MANIFEST_BYTES_MAX) return null;
+    const raw = await fs.readFile(resolved, 'utf8');
+    const parsed = guestIconPackSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const pack = parsed.data;
+    const folder = path.posix.dirname(manifestPath);
+    const fromPackageRoot = (images: Record<string, string>) => Object.fromEntries(
+      Object.entries(images).map(([key, image]) => [key, path.posix.join(folder, image)]),
+    );
+    return { ...pack, icons: fromPackageRoot(pack.icons), ...(pack.details && { details: fromPackageRoot(pack.details) }) };
   } catch {
     return null;
   }

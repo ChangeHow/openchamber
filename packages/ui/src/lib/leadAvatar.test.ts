@@ -57,10 +57,10 @@ describe('lead avatar', () => {
 
   test('a pack limits shuffle to its candidates and preserves color when disabled', () => {
     const files = new Map([
-      ['icons/one.png', '/assets/one.png'],
-      ['icons/two.png', '/assets/two.png'],
-      ['icons/three.png', '/assets/three.png'],
-      ['details/one.png', '/assets/detail-one.png'],
+      ['icons/one.png', { path: '/assets/one.png', query: '' }],
+      ['icons/two.png', { path: '/assets/two.png', query: '' }],
+      ['icons/three.png', { path: '/assets/three.png', query: '' }],
+      ['details/one.png', { path: '/assets/detail-one.png', query: '' }],
     ]);
     const pack = loadLeadIconPack({
       id: 'test-pack',
@@ -69,26 +69,21 @@ describe('lead avatar', () => {
       details: { one: 'details/one.png' },
       leadAppearance: { randomColor: false, icons: ['one', 'two'] },
     }, (path) => files.get(path));
-    expect(pack.icons.get('one')).toEqual({ kind: 'png', src: '/assets/one.png', detailsSrc: '/assets/detail-one.png' });
-    expect(pack.icons.get('two')).toEqual({ kind: 'png', src: '/assets/two.png' });
+    expect(pack.icons.get('one')).toEqual({
+      kind: 'png',
+      src: { path: '/assets/one.png', query: '' },
+      detailsSrc: { path: '/assets/detail-one.png', query: '' },
+    });
+    expect(pack.icons.get('two')).toEqual({ kind: 'png', src: { path: '/assets/two.png', query: '' } });
     const current = { icon: 'one', color: '#334455' } as const;
     expect(shuffledLeadAvatar(current, () => 0.99, pack)).toEqual({ icon: 'two', color: '#334455' });
     expect(shuffledLeadAvatar(current, () => 0.99, { ...pack, candidates: ['one'] })).toEqual(current);
   });
 
-  test('an image resolver receives only package-relative PNGs and cannot silently miss a resource', () => {
+  test('an image resolver cannot silently miss a resource', () => {
     const pack = { id: 'test-pack', name: 'Test pack', icons: { one: 'icons/one.png' }, leadAppearance: { randomColor: false } };
-    const requested: string[] = [];
-    const resolveImage = (path: string) => {
-      requested.push(path);
-      return path === 'icons/one.png' ? '/assets/one.png' : undefined;
-    };
-    for (const path of ['../one.png', 'icons/%2e%2e/one.png', '/one.png', 'https://example.com/one.png', 'lead-bot-cat']) {
-      expect(() => loadLeadIconPack({ ...pack, icons: { one: path } }, resolveImage)).toThrow(`Missing resource for test-pack/one: ${path}`);
-    }
+    const resolveImage = (path: string) => path === 'icons/one.png' ? { path: '/assets/one.png', query: '' } : undefined;
     expect(() => loadLeadIconPack({ ...pack, icons: { one: 'icons/missing.png' } }, resolveImage)).toThrow('Missing resource for test-pack/one: icons/missing.png');
-    expect(() => loadLeadIconPack({ ...pack, details: { one: '../detail.png' } }, resolveImage)).toThrow('Missing detail resource for test-pack/one: ../detail.png');
     expect(() => loadLeadIconPack({ ...pack, details: { one: 'details/missing.png' } }, resolveImage)).toThrow('Missing detail resource for test-pack/one: details/missing.png');
-    expect(requested).toEqual(['icons/missing.png', 'icons/one.png', 'icons/one.png', 'details/missing.png']);
   });
 });

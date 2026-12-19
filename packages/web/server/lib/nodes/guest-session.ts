@@ -3,7 +3,6 @@ import type { StartSessionResult } from '@openchamber/sdk';
 import type { guestMessageSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
-import { MACHINE_GUEST_ACCESS_VIEW } from '../guests/machine-catalog.js';
 import type { NodesHost } from './host.js';
 import { readAnswerText } from './transport.js';
 import { NodeError } from './errors.js';
@@ -14,7 +13,7 @@ const projectList = z.object({ projects: z.array(z.object({
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable() })),
 })) });
 const capabilities = z.object({ requested: z.array(z.string()), granted: z.array(z.string()) });
-const installation = z.object({ id: z.string(), storageId: z.string(), enabled: z.boolean(), capabilities });
+const installation = z.object({ id: z.string(), storageId: z.string(), enabled: z.boolean().optional(), capabilities });
 const installed = z.object({ guests: z.array(z.unknown()) });
 const createdSession = z.object({
   sessionId: z.string().regex(/^[A-Za-z0-9_-]+$/), directory: z.string(), promptDispatched: z.boolean(),
@@ -33,7 +32,7 @@ export async function startMachineGuestSession(host: NodesHost, target: { nodeId
     const text = await readAnswerText(response.body, 2 * 1024 * 1024);
     return { status: response.status, data: z.json().parse(JSON.parse(text)) };
   };
-  const [catalog, folders] = await Promise.all([call(`/api/guests?view=${MACHINE_GUEST_ACCESS_VIEW}`), call('/api/openchamber/node/projects')]);
+  const [catalog, folders] = await Promise.all([call('/api/guests'), call('/api/openchamber/node/projects')]);
   if (catalog.status !== 200 || folders.status !== 200) throw new NodeError('node_unreachable', 'The machine did not return its extensions and projects.');
   const guest = installed.parse(catalog.data).guests.map((row) => installation.safeParse(row).data).find((row) => row?.id === guestId);
   if (guest && guest.storageId !== target.storageId) throw new NodeError('UNSUPPORTED', 'Chat access has not been allowed.');

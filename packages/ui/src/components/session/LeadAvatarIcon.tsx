@@ -23,11 +23,9 @@ export function LeadIconGlyph({ asset, color, tintImage, fallback, ...props }: G
   return <LeadPngGlyph src={asset.src} details={tintImage ? asset.detailsSrc : undefined} color={color} tintImage={tintImage} fallback={fallback} {...props} />;
 }
 
-const useLeadImageUrl = (source: LeadImageSource | undefined) => {
-  const remote = typeof source === 'object' ? source : null;
-  const result = useRuntimeObjectUrl(remote?.path ?? null, remote?.query ?? '', remote?.load, true);
-  return typeof source === 'string' ? source : result.url;
-};
+const useLeadImageUrl = (source: LeadImageSource | undefined) => (
+  useRuntimeObjectUrl(source?.path ?? null, source?.query ?? '', source?.load).url
+);
 
 function LeadPngGlyph({ src, details, color, tintImage, fallback, ...props }: Omit<GlyphProps, 'asset'> & { src: LeadImageSource; details?: LeadImageSource }) {
   const image = useLeadImageUrl(src);

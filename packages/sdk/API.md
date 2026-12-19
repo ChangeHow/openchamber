@@ -410,7 +410,7 @@ Each JSON file holds one pack. This example reads `mono/icons/cat.png` and `mono
 
 Use `randomColor: true` for tinted masks. Optional `details` overlays keep their own colors. For full-color PNGs set `randomColor: false` and omit `details`. Omit `leadAppearance.icons` to offer every icon, or list a nonempty ordered subset with no repeats. Every detail and candidate key must exist in `icons`.
 
-Each pack has a unique ID within its extension and 1 to 2048 icons. Pack and icon IDs start with an ASCII letter or digit and allow letters, digits, dots, underscores and hyphens up to 128 characters. Keep IDs stable across updates. A saved pick uses `extensionId:packId:iconId`. Each JSON file fits in 512 KiB and each PNG in 1 MiB.
+Each pack has a unique ID within its extension and 1 to 256 icons. Pack and icon IDs start with an ASCII letter or digit and allow letters, digits, dots, underscores and hyphens up to 128 characters. Keep IDs stable across updates. A saved pick uses `extensionId:packId:iconId`. Each JSON file fits in 128 KiB and each PNG in 1 MiB.
 
 Keep each JSON and PNG path within 500 characters and 16 directories, counting from the extension root. Use relative paths with `/` separators. Start paths with an ASCII letter or digit. Names may contain ASCII letters, digits, underscores, hyphens and dots, with no leading dot on any file or directory.
 

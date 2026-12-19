@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { GUEST_ICON_PACK_IMAGE_BYTES_MAX, GUEST_ICON_PACK_MANIFEST_BYTES_MAX } from '@openchamber/sdk';
 import { hasAvailableGuestIconPack } from './catalog.js';
@@ -165,29 +165,4 @@ it('uses the installed guest grants, enabled state and Lead candidates when vali
   expect(await available('cat')).toBe(false);
   await fs.writeFile(persistPath, '{broken');
   await expect(available('cat')).rejects.toThrow();
-});
-
-it('withdraws stale icon packs when a watched file disappears and restores them when it comes back', async () => {
-  const onGuestsChanged = vi.fn();
-  const { app, root, packageRoot, install } = await packageRoutes({
-    iconPacks: ['pack.json'], extraFiles: { 'pack.json': JSON.stringify(pack), 'cat.png': PNG },
-    routeOptions: { onGuestsChanged, watchFolderInstalls: true },
-  });
-  await install().expect(201);
-  const guest = async () => (await request(app).get('/api/guests').expect(200)).body.guests[0];
-  const previous = await guest();
-  const available = () => hasAvailableGuestIconPack(extensionsPersistPath(root), 'logos', 'color', 'cat');
-  const icon = path.join(packageRoot, 'cat.png');
-  onGuestsChanged.mockClear();
-  await fs.unlink(icon);
-  expect(await available()).toBe(false);
-  await vi.waitFor(() => expect(onGuestsChanged).toHaveBeenCalled(), { timeout: 4000 });
-  expect(await guest()).toMatchObject({ id: 'logos', revision: previous.revision + 1 });
-  expect((await guest()).iconPacks).toBeUndefined();
-  await request(app).get('/api/guests/logos/cat.png').expect(404);
-  onGuestsChanged.mockClear();
-  await fs.writeFile(icon, PNG);
-  await vi.waitFor(() => expect(onGuestsChanged).toHaveBeenCalled(), { timeout: 4000 });
-  expect((await guest()).iconPacks).toEqual([pack]);
-  expect(await available()).toBe(true);
 });

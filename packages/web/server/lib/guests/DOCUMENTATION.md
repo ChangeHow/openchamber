@@ -146,14 +146,6 @@ The form encoder owns omission so every exchange and refresh caller follows the 
 
 ## Decisions
 
-### Machine catalog projections
-
-`catalog-routes.ts` owns the three directory responses. They all read the installed catalog and its effective grants through `catalog.ts`.
-
-The hub requests `/api/guests?view=machine` because many icon IDs can reference the same packaged PNG and each catalog entry carries its full path. The projection reserves room for every base row and includes whole packs in catalog order as they fit the 16,000,000-byte serialized JSON limit. A pack that does not fit leaves an entry in `omittedIconPacks` with its guest and pack IDs. A base catalog that cannot fit with the required omission records returns 413. Ordinary `/api/guests` serves the full catalog.
-
-Before starting a chat for an extension, the hub requests `view=machine-access` for its installation ID, enabled state and effective capabilities. This keeps presentation data out of the 2 MiB authorization read.
-
 ### Package asset resolution
 
 Package inspection, folder watching and the file routes use `package-assets.ts` for package-confined reads. The watcher records the declared icon pack files even when an image is missing. Inspection checks that each image can be served inside the package before publishing the pack to the catalog.
@@ -344,8 +336,6 @@ Viewer JSON, resize answers and clipboard answers retain the SDK schemas' inferr
 ## Package changes
 
 New files under a known id reach running clients without a reload. An install or replace (JSON or upload), a Git update, and an edit to a folder install go through `packageChanged` in `routes.ts`: `noteGuestPackageChanged` raises the package's `revision` and drops the catalog cache, the service stops and starts again from the new files on its next request, and the activation listeners and `onGuestsChanged` run. Clients reload frames whose `revision` moved, except a file editor's, which would drop unsaved edits and loads the new files on its next open.
-
-Folder watching includes icon pack manifests and their referenced icons and details. When an edit leaves a package unreadable, the catalog can keep its last working extension row with `iconPacks` removed. The watcher advances its revision and announces the change so clients withdraw stale choices and reload the pack when its files return.
 
 `package-watch.ts` reports edits to folder installs, the only packages whose files change under a running host; copies change only through install and update. The runtime turns it on with `watchFolderInstalls`; tests that write into packages leave it off.
 

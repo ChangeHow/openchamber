@@ -138,8 +138,8 @@ own their contracts in `project-context/DOCUMENTATION.md` and
 
 Pack manifests name package-local files. The loader delegates those paths to
 the approved extension's asset reader, which binds them to the Lead's machine.
-Large grids load the visible icons and their neighbors through the shared
-background network lane. A tintable pack can supply `details` keyed by icon ID.
+Large grids load visible icons through the shared runtime object URL cache.
+A tintable pack can supply `details` keyed by icon ID.
 The detail image shares the base image's dimensions and keeps its own colors
 above the tinted mask.
 

@@ -10,7 +10,7 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 - `src/index.ts`: public exports. Host and guest protocol.
 - `src/parse.ts`: `package.json` / bare-block parse. Fails closed.
-- `src/icon-exports.ts` groups the public icon and logo helpers. `src/icon-schemas.ts` owns host validation for those assets. The manifest parser and package checker share the same path limits, including the manifest folder when resolving PNGs.
+- `src/icon-schemas.ts` owns host validation for icon packs and provider logos. The manifest parser and package checker share the same path limits, including the manifest folder when resolving PNGs.
 - `src/manifest-document.ts`: selects the package envelope or bare manifest before full validation. The engine precheck reads only the selected manifest.
 - `src/capabilities.ts`: capability names, the grant a contribution adds, and the test for full approval. `manifest.ts` re-exports the existing capability helpers.
 - `src/host-version.ts`: `engines.openchamber` parse and compare. Install and update apply use this against `OPENCHAMBER_VERSION`; update discovery validates the full manifest without it.

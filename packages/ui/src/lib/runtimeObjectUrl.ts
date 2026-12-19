@@ -1,7 +1,6 @@
 import React from 'react';
-import { useLatestRef } from '@/hooks/useLatestRef';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { captureRuntimeInstance, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { toDataUrl } from '@/lib/guests/relay-document';
 
 const CACHE_LIMIT = 200;
@@ -9,66 +8,51 @@ const CACHE_LIMIT = 200;
 const RASTER_IMAGE = /^image\/(?:png|jpeg|webp|gif)\b/;
 
 type CacheEntry = {
-  consumers: number;
-  controller: AbortController;
   url?: string;
   promise?: Promise<string | null>;
 };
 
 const cache = new Map<string, CacheEntry>();
-let cacheGeneration = 0;
-const assetGeneration = () => cacheGeneration;
 
-const release = (entry: CacheEntry): void => {
-  if (entry.promise) entry.controller.abort();
-  if (entry.url) URL.revokeObjectURL?.(entry.url);
-};
-
-subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
-  if (runtimeKey === previousRuntimeKey) return;
-  cacheGeneration += 1;
-  for (const entry of cache.values()) release(entry);
-  cache.clear();
-});
+const cacheKey = (path: string, query: string): string => [getRuntimeApiBaseUrl() || 'same-origin', path, query].join('|');
 
 const trimCache = (): void => {
-  if (cache.size <= CACHE_LIMIT) return;
-  for (const [key, entry] of cache) {
-    if (entry.consumers > 0 || entry.promise) continue;
-    release(entry);
-    cache.delete(key);
-    if (cache.size <= CACHE_LIMIT) return;
+  while (cache.size > CACHE_LIMIT) {
+    const firstKey = cache.keys().next().value;
+    if (typeof firstKey !== 'string') return;
+    const entry = cache.get(firstKey);
+    if (entry?.url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(entry.url);
+    }
+    cache.delete(firstKey);
   }
 };
 
-const acquireObjectUrl = (key: string, load: (signal: AbortSignal) => Promise<Response>): CacheEntry => {
-  const existing = cache.get(key);
-  if (existing) {
-    existing.consumers += 1;
-    return existing;
-  }
-  const isCurrent = captureRuntimeInstance();
-  const controller = new AbortController();
-  const entry: CacheEntry = { consumers: 1, controller };
-  cache.set(key, entry);
-  entry.promise = load(controller.signal)
+const loadObjectUrl = (key: string, load: () => Promise<Response>): Promise<string | null> => {
+  const cached = cache.get(key);
+  if (cached?.url) return Promise.resolve(cached.url);
+  if (cached?.promise) return cached.promise;
+
+  const promise = load()
     .then(async (response) => {
       if (!response.ok) return null;
       if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
       const blob = await response.blob();
-      if (controller.signal.aborted || !isCurrent()) return null;
       const url = RASTER_IMAGE.test(blob.type) ? URL.createObjectURL(blob) : await toDataUrl(blob);
-      if (controller.signal.aborted || !isCurrent()) return null;
-      entry.url = url;
+      cache.set(key, { url });
+      trimCache();
       return url;
     })
     .catch(() => null)
     .finally(() => {
-      entry.promise = undefined;
-      if (cache.get(key) === entry && !entry.url) cache.delete(key);
-      trimCache();
+      const entry = cache.get(key);
+      if (entry?.promise === promise && !entry.url) {
+        cache.delete(key);
+      }
     });
-  return entry;
+
+  cache.set(key, { promise });
+  return promise;
 };
 
 export type RuntimeObjectUrl = {
@@ -82,40 +66,38 @@ const fetchImage = (path: string, query: string): Promise<Response> => runtimeFe
   query: new URLSearchParams(query),
 });
 
-export const useRuntimeObjectUrl = (
-  path: string | null, query: string, load?: (signal: AbortSignal) => Promise<Response>, releaseWhenUnused = false,
-): RuntimeObjectUrl => {
-  const generation = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, assetGeneration, assetGeneration);
-  const key = path ? JSON.stringify([generation, path, query, releaseWhenUnused]) : null;
-  const loadRef = useLatestRef(load);
-  const [state, setState] = React.useState<(RuntimeObjectUrl & { key: string | null }) | null>(null);
+export const useRuntimeObjectUrl = (path: string | null, query: string, load?: () => Promise<Response>): RuntimeObjectUrl => {
+  const key = path ? cacheKey(path, query) : null;
+  const [state, setState] = React.useState<RuntimeObjectUrl>(() => ({
+    url: key ? cache.get(key)?.url ?? null : null,
+    failed: false,
+  }));
 
   React.useEffect(() => {
     const settle = (url: string | null, failed: boolean) => setState((previous) => (
-      previous?.key === key && previous.url === url && previous.failed === failed ? previous : { key, url, failed }
+      previous.url === url && previous.failed === failed ? previous : { url, failed }
     ));
     if (!key || !path) {
       settle(null, false);
       return;
     }
 
-    const entry = acquireObjectUrl(key, loadRef.current ?? (() => fetchImage(path, query)));
+    const cached = cache.get(key)?.url;
+    if (cached) {
+      settle(cached, false);
+      return;
+    }
+
     let cancelled = false;
-    settle(entry.url ?? null, false);
-    void entry.promise?.then((url) => {
+    settle(null, false);
+    void loadObjectUrl(key, load ?? (() => fetchImage(path, query))).then((url) => {
       if (!cancelled) settle(url, url === null);
     });
 
     return () => {
       cancelled = true;
-      entry.consumers -= 1;
-      if (entry.consumers === 0 && releaseWhenUnused && cache.get(key) === entry) {
-        cache.delete(key);
-        release(entry);
-      }
-      trimCache();
     };
-  }, [key, loadRef, path, query, releaseWhenUnused]);
+  }, [key, load, path, query]);
 
-  return state?.key === key ? state : { url: key ? cache.get(key)?.url ?? null : null, failed: false };
+  return state;
 };

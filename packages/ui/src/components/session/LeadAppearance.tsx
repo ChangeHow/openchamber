@@ -31,10 +31,10 @@ const colorLabelKey = (key: LeadColorKey): I18nKey => `sessions.leadAppearance.c
 
 const BOT_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
 
-function LeadAppearancePicker<Key extends string>({ avatar, pack, onPick, colorEditable = true }: {
-  avatar: LeadAvatar<Key>;
-  pack: LeadIconPack<Key>;
-  onPick: (next: LeadAvatar<Key>) => void;
+function LeadAppearancePicker({ avatar, pack, onPick, colorEditable = true }: {
+  avatar: LeadAvatar;
+  pack: LeadIconPack;
+  onPick: (next: LeadAvatar) => void;
   colorEditable?: boolean;
 }): React.ReactNode {
   const { t } = useI18n();

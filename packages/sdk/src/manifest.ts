@@ -93,8 +93,8 @@ export type GuestCommandContribution = {
 export const GUEST_PROVIDER_LOGOS_MAX = 256;
 export const GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 export const GUEST_ICON_PACKS_MAX = 8;
-export const GUEST_ICON_PACK_ICONS_MAX = 2048;
-export const GUEST_ICON_PACK_MANIFEST_BYTES_MAX = 524_288;
+export const GUEST_ICON_PACK_ICONS_MAX = 256;
+export const GUEST_ICON_PACK_MANIFEST_BYTES_MAX = 131_072;
 export const GUEST_ICON_PACK_IMAGE_BYTES_MAX = 1_048_576;
 export const ICON_PACK_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 

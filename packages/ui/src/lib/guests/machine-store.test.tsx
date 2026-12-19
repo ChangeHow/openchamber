@@ -72,7 +72,7 @@ const { guestPanelInstallationKey, useGuestItemStore } = await import('./item-st
 const { openDetachedGuestSurface } = await import('./open-surface');
 const { contextWindowRuntimeKey } = await import('@/lib/contextWindow/runtime');
 const { useContextWindowStore } = await import('@/lib/contextWindow/store');
-const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { parseGuestCatalogJson } = await import('./parse');
 const { useGuestsStore } = await import('./store');
 const { useOpenTrackerItem } = await import('@/components/sourceBoard/openTrackerItem');
@@ -81,7 +81,6 @@ const { runGuestLink } = await import('@/components/chat/markdown/guestLinkClick
 const { ProviderLogo } = await import('@/components/ui/ProviderLogo');
 const { useLeadIconPacks } = await import('./lead-icon-packs');
 const { LeadAvatarIcon } = await import('@/components/session/LeadAvatarIcon');
-const { getBackgroundNetworkState, runBackgroundNetworkTask } = await import('@/lib/background-network');
 
 const markMachine = (reach: string) => applyNodeMarks(parseNodeMarks([{ id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach, projects: [] }]));
 
@@ -219,9 +218,9 @@ test('a Lead uses the catalog and PNG proxy of its own machine', async () => {
     const packs = useLeadIconPacks(directory);
     names.set(directory, [...packs.values()].map(({ name }) => name));
     const asset = packs.get('tasks:icons')?.icons.get('tasks:icons:cat');
-    const source = asset?.kind === 'png' && typeof asset.src === 'object' ? asset.src : null;
+    const source = asset?.kind === 'png' ? asset.src : null;
     React.useEffect(() => {
-      if (source && directory.startsWith('/nodes/')) loads.push(source.load(new AbortController().signal));
+      if (source?.load && directory.startsWith('/nodes/')) loads.push(source.load());
     }, [directory, source]);
     return null;
   }
@@ -256,39 +255,6 @@ const setLeadCandidates = (icons: string[]) => {
 const leadGlyph = (sessionId: string, icon: string) => (
   <LeadAvatarIcon key={sessionId} sessionId={sessionId} avatar={{ directory: '/local', at: 1, icon: `tasks:queue:${icon}`, color: '#0e8294' }} />
 );
-
-test('closing or leaving a Lead glyph withdraws only the unshared queued PNG requests', async () => {
-  localPngReads.length = 0;
-  const existingReads = getBackgroundNetworkState().waiting;
-  let release = () => {};
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const blocked = [runBackgroundNetworkTask(() => gate), runBackgroundNetworkTask(() => gate)];
-  const element = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(element);
-  const revoked = spyOn(URL, 'revokeObjectURL');
-  let url: string | null | undefined;
-  try {
-    await act(async () => {
-      setLeadCandidates(['keep', 'gone']);
-      root.render(<>{leadGlyph('keep-one', 'keep')}{leadGlyph('keep-two', 'keep')}{leadGlyph('gone', 'gone')}</>);
-    });
-    expect(getBackgroundNetworkState().waiting).toBe(existingReads + 2);
-    await act(async () => root.render(<>{leadGlyph('keep-two', 'keep')}</>));
-    const waitingAfterClose = getBackgroundNetworkState().waiting;
-    await act(async () => { release(); await Promise.all(blocked); });
-    expect(localPngReads).toEqual(['/api/guests/tasks/art/keep.png']);
-    expect(waitingAfterClose).toBe(existingReads + 1);
-    url = element.querySelector('img')?.getAttribute('src');
-    expect(url?.startsWith('blob:')).toBe(true);
-    expect(revoked).not.toHaveBeenCalled();
-  } finally {
-    release();
-    await act(async () => root.unmount());
-    const released = revoked.mock.calls;
-    revoked.mockRestore();
-    if (url) expect(released.some(([value]) => value === url)).toBe(true);
-  }
-});
 
 test('a saved non-candidate uses the built-in mark until the pack offers it again', async () => {
   const element = document.body.appendChild(document.createElement('div'));
@@ -327,13 +293,9 @@ test('catalog changes reload a mounted Lead image only when its asset identity c
   localPngReads.length = 0;
   const element = document.body.appendChild(document.createElement('div'));
   const root = createRoot(element);
-  const revoked = spyOn(URL, 'revokeObjectURL');
-  const runtimeKey = getRuntimeKey();
-  const apiBaseUrl = getRuntimeApiBaseUrl();
   const imageUrl = () => element.querySelector('img')?.getAttribute('src');
   const keep = '/api/guests/tasks/art/keep.png';
   const moved = '/api/guests/tasks/art/moved.png';
-  let mountedUrl: string | null | undefined;
   try {
     await act(async () => {
       setLeadCandidates(['keep']);
@@ -352,7 +314,6 @@ test('catalog changes reload a mounted Lead image only when its asset identity c
       await act(async () => useGuestsStore.setState({ guests: [{ ...guest }, { ...unrelated, enabled }] }));
       expect(localPngReads).toEqual([keep]);
       expect(imageUrl()).toBe(first);
-      expect(revoked).not.toHaveBeenCalled();
     }
 
     const updated = { ...guest, version: '2.0.0' };
@@ -369,19 +330,7 @@ test('catalog changes reload a mounted Lead image only when its asset identity c
     const third = imageUrl();
     expect(third).not.toBe(second);
     expect(localPngReads).toEqual([keep, keep, moved]);
-
-    await act(async () => switchRuntimeEndpoint({ apiBaseUrl, runtimeKey: 'lead-icon-test-instance' }));
-    mountedUrl = imageUrl();
-    expect(mountedUrl?.startsWith('blob:')).toBe(true);
-    expect(mountedUrl).not.toBe(third);
-    expect(localPngReads).toEqual([keep, keep, moved, moved]);
-    const previousUrls = [first, second, third];
-    expect(revoked.mock.calls.flat().filter(url => previousUrls.includes(url))).toEqual(previousUrls);
   } finally {
     await act(async () => root.unmount());
-    const released = revoked.mock.calls.flat();
-    revoked.mockRestore();
-    switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
-    if (mountedUrl) expect(released.filter(url => url === mountedUrl)).toEqual([mountedUrl]);
   }
 });

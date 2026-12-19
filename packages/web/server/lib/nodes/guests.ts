@@ -1,6 +1,6 @@
 import {
   GUEST_BLOCKS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
-  GUEST_ICON_PACKS_MAX, GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale, parseGuestIconRef,
+  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
 } from '@openchamber/sdk';
 import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestIconPacksSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
@@ -8,7 +8,6 @@ import { z } from 'zod';
 
 import type { JsonValue } from '../event-stream/contracts.js';
 import { rebuildPublicLinks } from '../guests/links.js';
-import { MACHINE_GUEST_CATALOG_BYTES_MAX, MACHINE_GUEST_CATALOG_VIEW } from '../guests/machine-catalog.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError } from './errors.js';
 import { startMachineGuestSession } from './guest-session.js';
@@ -79,17 +78,7 @@ const guestSchema = z.object({
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 
-const MAX_CATALOG_GUESTS = 100;
-const catalogSchema = z.object({
-  guests: z.array(z.unknown()).max(MAX_CATALOG_GUESTS),
-  omittedIconPacks: z.array(z.object({
-    guestId: z.string(),
-    packId: z.string().max(128),
-  }).refine(({ guestId, packId }) => {
-    const ref = parseGuestIconRef(`${guestId}:${packId}:icon`);
-    return ref?.extensionId === guestId && ref.packId === packId;
-  })).min(1).max(MAX_CATALOG_GUESTS * GUEST_ICON_PACKS_MAX).optional(),
-});
+const catalogSchema = z.object({ guests: z.array(z.unknown()).max(100) });
 const chatPermissionSchema = z.union([z.object({ allowed: z.boolean(), storageId: z.string().min(1).max(128) }), z.object({ allowed: z.null() })]);
 
 const fileSchema = z.object({
@@ -154,15 +143,15 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
   };
 
   const catalogOf = async (host: NodesHost, nodeId: string) => {
-    const answer = await host.request(nodeId, { path: `/api/guests?view=${MACHINE_GUEST_CATALOG_VIEW}`, headers: { accept: 'application/json' }, timeoutMs: TIMEOUT_MS });
-    const body = await readAnswerText(answer.body, MACHINE_GUEST_CATALOG_BYTES_MAX);
+    const answer = await host.request(nodeId, { path: '/api/guests', headers: { accept: 'application/json' }, timeoutMs: TIMEOUT_MS });
+    const body = await readAnswerText(answer.body, MAX_CALL_BYTES);
     if (answer.status !== 200) throw new NodeError('node_unreachable', `The machine answered its extension list with ${answer.status}`);
     const catalog = catalogSchema.safeParse(readJson(body));
     if (!catalog.success) throw new NodeError('node_unreachable', 'The machine sent an extension list the hub cannot read');
-    return { ...catalog.data, guests: catalog.data.guests.flatMap((row) => guestSchema.safeParse(row).data ?? []) };
+    return catalog.data.guests.flatMap((row) => guestSchema.safeParse(row).data ?? []);
   };
   app.get(ROUTE, withMachine(async ({ res, host, nodeId }) => {
-    res.json(await catalogOf(host, nodeId));
+    res.json({ guests: await catalogOf(host, nodeId) });
   }));
 
   app.get(`${ROUTE}/chat-permissions`, withMachine(async ({ res, host, nodeId }) => {
@@ -242,7 +231,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
   app.post(`${ROUTE}/:guestId/generate`, express.json({ limit: '512kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
     const permissions = await host.extensionChatPermissions(nodeId);
     const grant = permissions[guestId];
-    const installation = grant?.allowed && (await catalogOf(host, nodeId)).guests.find((guest) => guest.id === guestId);
+    const installation = grant?.allowed && (await catalogOf(host, nodeId)).find((guest) => guest.id === guestId);
     const current = installation && (await host.extensionChatPermissions(nodeId))[guestId];
     if (!current || !current.allowed || !installation || current.storageId !== installation.storageId || grant?.storageId !== current.storageId) {
       res.status(403).json({ error: 'UNSUPPORTED' });

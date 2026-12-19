@@ -9,7 +9,7 @@ type LeadIconManifest<Key extends string> = Omit<GuestIconPack, 'icons' | 'detai
   leadAppearance: Omit<GuestIconPack['leadAppearance'], 'icons'> & { icons?: readonly NoInfer<Key>[] };
 };
 
-export type LeadImageSource = string | { path: string; query: string; load: (signal: AbortSignal) => Promise<Response> };
+export type LeadImageSource = { path: string; query: string; load?: () => Promise<Response> };
 
 export type LeadIconAsset = { kind: 'sprite'; name: IconName } | { kind: 'png'; src: LeadImageSource; detailsSrc?: LeadImageSource };
 
@@ -23,13 +23,10 @@ export type LeadIconPack<Key extends string = string> = {
 
 const isSpriteIcon = (name: string): name is IconName => Object.hasOwn(iconSpriteData, name);
 
-const relativePng = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/i;
-
 export function loadLeadIconPack<Key extends string>(
   manifest: LeadIconManifest<Key>,
   resolveImage?: (path: string) => LeadImageSource | undefined,
 ): LeadIconPack<Key> {
-  const imageAt = (path: string) => relativePng.test(path) ? resolveImage?.(path) : undefined;
   const icons = new Map<Key, LeadIconAsset>();
   for (const key in manifest.icons) {
     if (!Object.hasOwn(manifest.icons, key)) continue;
@@ -38,10 +35,10 @@ export function loadLeadIconPack<Key extends string>(
       icons.set(key, { kind: 'sprite', name: resource });
       continue;
     }
-    const src = imageAt(resource);
+    const src = resolveImage?.(resource);
     if (!src) throw new Error(`Missing resource for ${manifest.id}/${key}: ${resource}`);
     const detail = manifest.details?.[key];
-    const detailsSrc = detail === undefined ? undefined : imageAt(detail);
+    const detailsSrc = detail === undefined ? undefined : resolveImage?.(detail);
     if (detail !== undefined && !detailsSrc) throw new Error(`Missing detail resource for ${manifest.id}/${key}: ${detail}`);
     icons.set(key, { kind: 'png', src, detailsSrc });
   }

@@ -20,6 +20,7 @@ import type { GuestCapability, OpenCodePluginOptionField } from '@openchamber/sd
 import type { GuestPackage, GuestRecord } from './contracts.js';
 import { hasErrorCode, hasErrorMessage } from './input-guards.js';
 import { inspectGuestIconPacks, resolveGuestAssetPath } from './package-assets.js';
+export { resolveGuestServedFile } from './package-assets.js';
 
 const builtInsByStore = new Map<string, Awaited<ReturnType<typeof readBuiltInRegistry>>>();
 
@@ -705,7 +706,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
       ? stored.gitOrigins[root] ?? stored.gitOrigins[storedPath]
       : undefined;
     const pendingPin = stored.importedApprovals?.[guest.id] === true && stored.portableSources?.[storedPath]?.pinPending === true;
-    const row = {
+    guests.push({
       ...withSource(guest, source, root),
       gitOrigin,
       capabilityGrants: effectiveGrants(
@@ -719,9 +720,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
       socketBindings,
       revision: packageRevisions.get(persistPath)?.get(guest.id) ?? 0,
       storageDescriptor: { id: guest.id, storedPath, builtIn: false },
-    };
-    if (!loaded) delete row.iconPacks;
-    guests.push(row);
+    });
   }
 
   const descriptors = guests.flatMap((guest) => guest.storageDescriptor ? [guest.storageDescriptor] : []);

@@ -1,11 +1,6 @@
-import { GUEST_ICON_PACK_IMAGE_BYTES_MAX } from '@openchamber/sdk';
-
-import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { loadLeadIconPack, openChamberLeadIconPack, type LeadIconPack, type LeadImageSource } from '@/lib/leadIconPack';
-import { readAssetBlob } from '@/lib/runtime-asset';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 
 import { isGuestActive } from './capabilities.ts';
 import { loadMachineGuestAsset } from './machine-client.ts';
@@ -16,20 +11,9 @@ const leadImageAt = (guest: InstalledGuest, file: string, nodeId: string | null)
   const path = `/api/guests/${guest.id}/${file.split('/').map(encodeURIComponent).join('/')}`;
   const version = `${guest.version ?? ''}.${guest.revision ?? 0}`;
   const query = new URLSearchParams({ v: version, ...(nodeId && { node: nodeId }) }).toString();
-  return {
-    path, query,
-    load: async (consumerSignal: AbortSignal) => {
-      const blob = await runBackgroundNetworkTask(async () => {
-        const signal = AbortSignal.any([consumerSignal, AbortSignal.timeout(15_000)]);
-        const response = nodeId
-          ? await loadMachineGuestAsset(nodeId, guest.id, file, signal)
-          : await runtimeFetch(path, { signal, query: { v: version } });
-        if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/png') return null;
-        return readAssetBlob(response, GUEST_ICON_PACK_IMAGE_BYTES_MAX, signal);
-      }, 'normal', consumerSignal);
-      return blob?.size ? new Response(blob) : new Response(null, { status: 404 });
-    },
-  };
+  return nodeId
+    ? { path, query, load: () => loadMachineGuestAsset(nodeId, guest.id, file) }
+    : { path, query };
 };
 
 export const compileLeadIconPacks = (guests: readonly InstalledGuest[], nodeId: string | null): ReadonlyMap<string, LeadIconPack> => {
